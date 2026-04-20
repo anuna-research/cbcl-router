@@ -22,6 +22,43 @@ See `../cbcl-router/docs/` (comparison tables, rationale).
 
 ## Architecture
 
+### System view — what sits around the router
+
+```
+ PRODUCERS (anywhere)                                        CONSUMERS (anywhere)
+ ─────────────────────                                       ─────────────────────
+                                                                                 
+ Slack slash / DM ─────┐                                                         
+                       │                                                         
+ elf-slack-bridge ─────┤                                                         
+ (see ../elf-slack-    │                                                         
+  bridge)              │                                                         
+                       │    HTTPS                                 WSS            
+ CLI agent ────────────┤   POST /ingress/v1/messages    /agent/v1                
+ (claude code, etc.)   │   Authorization: Bearer shr_*                           
+                       │                                                         
+ webhooks / cron ──────┤   ┌───────────────────────┐                             
+                       │   │                       │                             
+ other bridges ────────┼──▶│  cbcl-lfe-router      │◀──────── hello-elf agent    
+                           │  cbcl-lfe.anuna.io    │          (elf:hello)        
+ GET /receipts/:id ───────▶│  (Fly, sin)           │                             
+                           │                       │◀──────── calendar-agent     
+                           │  ingress → dispatch   │          (elf:calendar)     
+                           │  → WS fan-out         │                             
+                           │  → receipt log (ETS)  │◀──────── ticket-agent       
+                           │                       │          (elf:ticket)       
+                           │  shared-secret auth   │                             
+                           │  (JWT / DID planned)  │◀──────── ... any agent      
+                           └───────────────────────┘          with a bearer      
+```
+
+The router is the **security + routing boundary**: producers authenticate once
+over HTTPS, consumers register a capability over WSS, the router fans the
+messages between them and persists receipts. Add/remove agents without touching
+producers; add/remove producers without touching agents.
+
+### Internal OTP supervision
+
 ```
   ┌──────────────────────────────────────────────────────────┐
   │  cbcl-router-app  (OTP application)                      │
@@ -44,9 +81,62 @@ See `../cbcl-router/docs/` (comparison tables, rationale).
   └──────────────────────────────────────────────────────────┘
 ```
 
-Every agent connection is one BEAM process (~4 KB). A WebSocket disconnect kills
-that process; the supervisor handles the dispatcher's awareness via ETS
-registry. No hand-rolled "supervisor" module — OTP does this natively.
+Every agent connection is one BEAM process (~4 KB). A WebSocket disconnect
+kills that process; the dispatcher learns via registry monitor. No hand-rolled
+"supervisor" module — OTP does this natively.
+
+### Request flow — one `/ingress/v1/messages` POST
+
+```
+  producer            router                              agent (WSS)
+    │                   │                                   │
+    │─POST ingress─────▶│ auth (shared-secret bearer)       │
+    │                   │ cbcl-parser:parse-message         │
+    │                   │ cbcl-parser:to-canonical          │
+    │                   │ (validate R5 shape, stub)         │
+    │                   │                                   │
+    │                   │ derive capability "<dialect>:<verb>"
+    │                   │ cbcl-storage:append-ask           │
+    │                   │ cbcl-agent-registry:select-agent  │
+    │                   │                                   │
+    │◀─202 receipt_id───│ erlang:send(agent-pid,            │
+    │  + dispatched_to  │         {dispatch-ask, ...}) ────▶│ work
+    │                   │                                   │
+    │                   │◀───────────── reply frame ────────│
+    │                   │ cbcl-storage:append-reply         │
+    │                   │                                   │
+    │─GET receipt──────▶│                                   │
+    │◀─ask + reply─────│                                   │
+```
+
+The `/ingress/v1/messages` POST returns **immediately** after dispatch — the
+agent's reply is asynchronous, retrieved via `GET /receipts/:id`. For slow
+producers like Slack slash commands, the bridge polls the receipt endpoint
+inside its reply window.
+
+### Deployment (today)
+
+```
+Fly.io, region: sin (Singapore)
+
+  ┌─────────────────────────────┐      ┌─────────────────────────────┐
+  │   cbcl-lfe-router (this)    │◀────▶│   cbcl-slack-bridge         │
+  │   cbcl-lfe.anuna.io         │      │   elf.anuna.io              │
+  │   shared-cpu-1x / 512 MB    │      │   shared-cpu-1x / 256 MB    │
+  └──────────┬──────────────────┘      └─────────────────────────────┘
+             │ WSS
+             ▼
+  ┌─────────────────────────────┐      ┌─────────────────────────────┐
+  │   cbcl-hello-agent          │      │   (future agents — any lang,│
+  │   shared-cpu-1x / 256 MB    │      │    any host, with a bearer) │
+  │   capability: elf:hello     │      │                             │
+  └─────────────────────────────┘      └─────────────────────────────┘
+
+DNS:     anuna.io zone (Cloudflare, DNS-only) → CNAME *.fly.dev
+Secrets: Fly encrypted store (CBCL_SECRETS_JSON, AGENT_SECRET, ...)
+State:   ETS (ephemeral, wiped on redeploy; mnesia+volume on roadmap)
+Scale:   1 machine per app (HA pair needs SPEC-003 clustering)
+```
 
 ## Layout
 
