@@ -214,3 +214,14 @@
 (normally r-propagate-demo-script-from-receipt-get-permanently-failed permanently-failed-receipt-get upstream-blocked-demo-script)
 (normally r-propagate-demo-script-from-receipt-get-stale-v1 stale-v1-receipt-get upstream-blocked-demo-script)
 (normally r-propagate-demo-script-from-receipt-get-timeout-v1 timeout-v1-receipt-get upstream-blocked-demo-script)
+
+(claims agent:claude
+  :at "2026-04-20T01:42:22Z"
+  (given completed-receipt-get))
+
+(claims agent:claude
+  :at "2026-04-20T01:42:29Z"
+  (given claim-v1-demo-script)
+  (normally r-cl-state-v1-demo-script claim-v1-demo-script state-claimed-v1-demo-script)
+  (normally r-cl-chain-v1-demo-script state-claimed-v1-demo-script claimed-demo-script)
+)
