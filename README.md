@@ -57,6 +57,42 @@ over HTTPS, consumers register a capability over WSS, the router fans the
 messages between them and persists receipts. Add/remove agents without touching
 producers; add/remove producers without touching agents.
 
+### CBCL as a security boundary between systems
+
+CBCL is more than a wire format — paired with the router it acts as a DMZ
+between untrusted systems (Slack, webhooks, CLI tools, third-party integrations)
+and trusted internal agents (calendar, tickets, HR, whatever).
+
+Every message crossing the boundary is:
+
+- **Authenticated** — bearer tokens at `/ingress/v1/messages` and `/agent/v1`.
+  No anonymous traffic reaches agents.
+- **Canonicalised** — the parser rejects malformed CBCL and rewrites every
+  accepted message into a canonical byte form. No "smuggle an interpretation
+  difference past the parser" attacks.
+- **Capability-scoped** — producers submit asks to a `<dialect>:<verb>`
+  capability; the router routes to whichever agent claimed that capability.
+  Producers can't address a specific agent by name, and agents only see
+  messages for capabilities they explicitly registered. Adding a new producer
+  doesn't grant new agent access; adding a new agent doesn't widen the
+  producer's reach.
+- **Audited** — every ask and reply is appended to a per-receipt log
+  (`GET /receipts/:id`). Attribution (who submitted, which agent replied,
+  when) is built in.
+- **Resource-bounded** — R1–R3 invariants (depth, expansion size,
+  verification time) cap how much work any single message can force from
+  an agent's process. Currently stubbed in the LFE skeleton; enforced in
+  the Rust reference.
+- **Shape-validated** — R5 (planned) checks that messages conform to their
+  declared dialect before dispatch, rejecting schema mismatches at the
+  boundary rather than inside agent code.
+
+Practical consequence: a Slack bridge can accept arbitrary user input
+without granting Slack users the ability to inject arbitrary operations
+into your internal systems. The bridge builds a CBCL ask; the router
+authenticates it; the agent decides whether to act on it. Same model for
+any other external ingress: webhooks, chat, email, CLI agents.
+
 ### Internal OTP supervision
 
 ```
