@@ -227,8 +227,6 @@
   (case (catch (cbcl-parser:parse input))
     ((tuple 'ok ast)
      (case (catch (cbcl-parser:to-canonical ast))
-       ((tuple 'EXIT _)
-        (fail id input #"to-canonical/1 not implemented yet"))
        (serialised (when (is_binary serialised))
         (if (=:= serialised expected-bytes)
           (pass id input)
@@ -236,10 +234,10 @@
                 (iolist_to_binary
                   (io_lib:format "canonical: expected ~s got ~s"
                                  (list expected-bytes serialised))))))
-       (other
+       (crash
         (fail id input
               (iolist_to_binary
-                (io_lib:format "to-canonical returned ~p" (list other)))))))
+                (io_lib:format "to-canonical crash: ~p" (list crash)))))))
     ((tuple 'error reason)
      (fail id input (iolist_to_binary
                       (io_lib:format "parser error ~p" (list reason)))))))

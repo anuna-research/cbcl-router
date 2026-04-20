@@ -153,3 +153,33 @@
 (claims agent:claude
   :at "2026-04-20T02:14:44Z"
   (given completed-parser-meta))
+
+(claims agent:claude
+  :at "2026-04-20T02:19:56Z"
+  (given claim-v1-parser-strict)
+  (normally r-cl-state-v1-parser-strict claim-v1-parser-strict state-claimed-v1-parser-strict)
+  (normally r-cl-chain-v1-parser-strict state-claimed-v1-parser-strict claimed-parser-strict)
+)
+
+;; Propagation rules: failures in 'parser-strict' block downstream tasks
+(normally r-propagate-all-green-from-parser-strict-failed failed-parser-strict upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-strict-permanently-failed permanently-failed-parser-strict upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-strict-stale-v1 stale-v1-parser-strict upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-strict-timeout-v1 timeout-v1-parser-strict upstream-blocked-all-green)
+
+(claims agent:claude
+  :at "2026-04-20T02:19:56Z"
+  (given completed-parser-strict))
+
+(claims agent:claude
+  :at "2026-04-20T02:19:56Z"
+  (given claim-v1-serializer-canonical)
+  (normally r-cl-state-v1-serializer-canonical claim-v1-serializer-canonical state-claimed-v1-serializer-canonical)
+  (normally r-cl-chain-v1-serializer-canonical state-claimed-v1-serializer-canonical claimed-serializer-canonical)
+)
+
+;; Propagation rules: failures in 'serializer-canonical' block downstream tasks
+(normally r-propagate-all-green-from-serializer-canonical-failed failed-serializer-canonical upstream-blocked-all-green)
+(normally r-propagate-all-green-from-serializer-canonical-permanently-failed permanently-failed-serializer-canonical upstream-blocked-all-green)
+(normally r-propagate-all-green-from-serializer-canonical-stale-v1 stale-v1-serializer-canonical upstream-blocked-all-green)
+(normally r-propagate-all-green-from-serializer-canonical-timeout-v1 timeout-v1-serializer-canonical upstream-blocked-all-green)

@@ -13,8 +13,9 @@
 
 (defmodule cbcl-parser
   (export
-    (parse 1)          ; Binary -> {ok, AST} | {error, Reason}
-    (parse-message 1)))  ; Binary -> {ok, Message} | {error, Reason}
+    (parse 1)           ; Binary -> {ok, AST} | {error, Reason}
+    (parse-message 1)   ; Binary -> {ok, Message} | {error, Reason}
+    (to-canonical 1)))  ; AST -> Binary (RFC 9804 canonical form)
 
 ;; --------------------------------------------------------------------
 ;; public entry points
@@ -360,3 +361,86 @@
     (34  34)       ; "  → "
     (92  92)       ; \  → \
     (other other)))
+
+;; --------------------------------------------------------------------
+;; canonical serialisation (RFC 9804-style subset for this skeleton)
+;;
+;; Per the cbcl-rs canonicalization test vectors:
+;;   - Positional list items stay in order
+;;   - Keyword-value pairs within a list are sorted alphabetically by
+;;     keyword name
+;;   - Atoms emit unquoted; strings in double-quotes with \\" \\\\ \\n
+;;     \\r \\t escapes
+;; --------------------------------------------------------------------
+
+(defun to-canonical (ast)
+  (case ast
+    ((cons 'list items)          (canonical-list items))
+    ((tuple 'symbol name)        name)
+    ((tuple 'string s)           (canonical-string s))
+    ((tuple 'keyword name)       (iolist_to_binary (list #":" name)))
+    ((tuple 'recipient name)     (iolist_to_binary (list #"@" name)))
+    ((tuple 'integer n)          (integer_to_binary n))
+    ((tuple 'boolean 'true)      #"#t")
+    ((tuple 'boolean 'false)     #"#f")))
+
+(defun canonical-list (items)
+  (let* ((sorted (sort-keyword-pairs items '() '()))
+         (pieces (lists:map #'to-canonical/1 sorted))
+         (joined (join-binaries pieces)))
+    (iolist_to_binary (list #"(" joined #")"))))
+
+;; Walk items left-to-right:
+;;   - A (keyword, value) pair becomes a {sort-key, kw-tuple, value}
+;;     triple in kws.
+;;   - Anything else appends to the positional list.
+;; At the end, sort kws alphabetically by keyword name (element 1 of
+;; each triple), then concatenate: positional in original order,
+;; followed by sorted kws flattened as keyword, value, keyword, value…
+(defun sort-keyword-pairs
+  ((() positional kws)
+   (let ((sorted-kws (lists:sort
+                       (lambda (a b)
+                         (=< (element 1 a) (element 1 b)))
+                       kws)))
+     (lists:append
+       (lists:reverse positional)
+       (lists:flatmap
+         (lambda (triple)
+           (list (element 2 triple) (element 3 triple)))
+         sorted-kws))))
+  (((cons (tuple 'keyword kname) (cons v rest)) positional kws)
+   (sort-keyword-pairs rest positional
+     (cons (tuple kname (tuple 'keyword kname) v) kws)))
+  (((cons item rest) positional kws)
+   (sort-keyword-pairs rest (cons item positional) kws)))
+
+(defun canonical-string (s)
+  (iolist_to_binary
+    (list #"\"" (escape-string-bytes s) #"\"")))
+
+(defun escape-string-bytes (bin)
+  (iolist_to_binary
+    (lists:map #'escape-byte/1 (binary_to_list bin))))
+
+(defun escape-byte (c)
+  (case c
+    (10  #"\\n")
+    (13  #"\\r")
+    (9   #"\\t")
+    (34  #"\\\"")
+    (92  #"\\\\")
+    (_   (binary c))))
+
+(defun join-binaries (bins)
+  (case bins
+    (()  #"")
+    (_
+     (let ((parts (lists:foldr
+                    (lambda (b acc)
+                      (case acc
+                        (() (list b))
+                        (_  (list b #" " acc))))
+                    '()
+                    bins)))
+       (iolist_to_binary parts)))))

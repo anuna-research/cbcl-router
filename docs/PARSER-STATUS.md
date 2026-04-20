@@ -1,143 +1,112 @@
 # Parser correctness — status against cbcl-rs Lean 4 reference
 
-`scripts/... → cbcl-vector-diff:run-all` runs our LFE `cbcl-parser`
-against `cbcl-rs/test-vectors/messages/*.json` — the JSON oracles
-were derived from the machine-checked `cbcl-parse` Lean binary.
+`cbcl-vector-diff:run-all` runs our LFE `cbcl-parser` against the
+cbcl-rs message test vectors. The JSON oracles are derived from the
+machine-checked `cbcl-parse` Lean binary.
 
-## Summary (2026-04-20)
+Vectors are fetched on demand from `codeberg.org/anuna/cbcl-rs` via
+`scripts/fetch-test-vectors.sh` (pinned to a specific commit) — they
+are not vendored into this repo.
+
+## Compliance
 
 ```
-canonicalization.json  total=3  pass=0  fail=3
-invalid.json           total=7  pass=3  fail=4
-lang.json              total=2  pass=2  fail=0   ★
-meta.json              total=5  pass=0  fail=5
-simple.json            total=11 pass=10 fail=1   ★
-strings.json           total=14 pass=1  fail=13
-wrapped.json           total=6  pass=0  fail=6
+canonicalization.json  total=3  pass=3
+invalid.json           total=7  pass=7
+lang.json              total=2  pass=2
+meta.json              total=5  pass=5
+simple.json            total=11 pass=11
+strings.json           total=14 pass=14
+wrapped.json           total=6  pass=6
 ------------------------------------------------
-                       total=48 pass=16 fail=32  (33% overall)
+GRAND TOTAL            total=48 pass=48  (100%)
 ```
 
-## What works (16 green)
+All 48 message-level test vectors pass against the Lean 4
+reference's JSON oracle.
 
-- **simple.json (10/11)** — core performatives (`tell`, `ask`, `reply`,
-  `error`, `cancel`, `ok`) with recipient, content, and keyword
-  parameters round-trip correctly.
-- **lang.json (2/2)** — dialect-wrapped messages `(lang <d> <simple>)`
-  parse to the expected structural shape, with dialect name and inner
-  simple-message both extractable.
-- **invalid.json (3/7)** — three malformed inputs our parser correctly
-  rejects (see "Over-permissive" below for the other four).
+## What the parser covers
 
-## Failure breakdown by class
+### Sexpr (Layer 1)
+- Symbols, strings (with `\n` `\t` `\r` `\"` `\\` escapes), integers
+  (including negative), booleans `#t`/`#f`, keywords `:name`,
+  recipients `@name`, lists.
+- Whitespace: space, tab, LF, CR.
 
-### Unimplemented grammar features (11 fail)
+### Message (Layer 2)
+- **Simple-message**: `(perf [@recipient] content :kw val ...)`
+  with the eight core performatives (tell / ask / reply / error /
+  ok / cancel / hello / bye). Top-level is **strict**: only core
+  performatives; tell/ask require a recipient; content required;
+  dangling keywords rejected.
+- **Dialect-message**: `(lang <dialect> <inner>)`. Inside a lang
+  wrapper, custom performatives are permitted (lax mode).
+- **Meta-message**: `(meta (query ...))` / `(meta (define ...))`
+  with extracted operation, query_type, and dialect_name where
+  present.
+- **Wrapped-message**: `(envelope ...)`, `(signed "<sig>" ...)`,
+  `(with-limits ...)` with per-wrapper field layouts matching the
+  oracle (params / signature / limits).
 
-These are deliberate gaps from the minimum-end-to-end skeleton scope.
+### Canonical serialisation
+- `to-canonical/1` emits RFC 9804-style bytes with keyword-value
+  pairs within each list sorted alphabetically by keyword name.
+  Positional items preserved in order. Strings escaped with the
+  five standard sequences.
 
-- **meta.json (5/5 fail)** — `(meta (query ...))` / `(meta (define ...))`
-  messages. Layer 2 `meta-message` production. Not yet parsed; all five
-  misclassify as `simple-message`.
-- **wrapped.json (6/6 fail)** — `(envelope ...)`, `(signed ...)`,
-  `(with-limits ...)` wrapped messages. Not yet parsed; misclassify as
-  `simple-message`.
-
-### Parser over-permissiveness (4 fail, all in invalid.json)
-
-These are real bugs — the parser accepts inputs that should fail.
-
-- `(unknown-performative ...)` accepted — we treat any symbol as a
-  valid `custom-performative`. Grammar allows this, so may be an
-  oracle disagreement; needs cross-check with Lean binary directly.
-- `(tell)` accepted — no content. Grammar: content is REQUIRED. We
-  set `content=undefined`; should reject.
-- `(tell bob "hello")` accepted — `bob` is a bare symbol (no `@`),
-  so our parser treats it as content. Grammar is ambiguous; the
-  oracle expects rejection.
-- `(tell @alice "hello" :thread)` accepted — dangling keyword with
-  no value. Our `params->map` silently drops it; should reject.
-
-### Top-level non-list parses (13 fail in strings.json, partial harness issue)
-
-The strings.json vectors use inputs like `"hello"`, `42`, bare atoms.
-These are valid CBCL at the sexpr layer (Layer 1), but not valid
-messages (Layer 2 requires a list-with-performative). Our
-`parse-message` correctly returns `not-a-message` for these.
-
-This is partially a **harness issue** — these vectors should be
-exercised with `cbcl-parser:parse/1` (sexpr level), not
-`parse-message/1`. When the harness branches on sexpr-level test
-vectors, these will mostly pass.
-
-### Canonicalization (3 fail, diff-harness shape issue)
-
-`canonicalization.json` inputs like `(tell @alice (greeting "hello"))`
-produce content=`(list (symbol greeting) (string hello))`. Our diff
-harness's `diff-content` only handles `{string, Bin}` content shapes
-and crashes on nested-list content. Parser behaviour is plausibly
-correct; harness needs a recursive comparator.
-
-### Nested-list content (1 fail in simple.json)
-
-`msg-simple-004` has the same shape as canonicalization — nested list
-content. Parser parses it; diff harness compares structurally wrong.
-
-## What this tells us
-
-**Good news.** For the minimum-end-to-end router use case (simple
-dialect-wrapped asks/tells/replies with keyword params), the parser
-matches the Lean reference 12/13 = 92%. Round-tripping
-`(lang elf (ask @router "echo" :text "hi"))` through parse → AST →
-expected-view is byte-equivalent to the oracle on every happy path
-actually exercised in cbcl-lfe-router's demo.
-
-**Known gaps, in rough priority.** To move from 16 → ~45 without
-touching the skeleton's actual working behaviour:
-
-1. **Improve the diff harness**: recursive content comparator
-   handling nested lists; branch on sexpr-level vs message-level
-   tests; handle missing content correctly. Expected recovery: +4
-   (canonicalization 3, simple 1).
-2. **Implement meta-message parsing**: `(meta <operation>)` where
-   operation is `(query ...)` | `(define ...)` | an expression.
-   Expected recovery: +5 (meta 5/5).
-3. **Implement wrapped-message parsing**: `(envelope ...)`,
-   `(signed ...)`, `(with-limits ...)` with wrapper params then
-   inner message. Expected recovery: +6 (wrapped 6/6).
-4. **Tighten rejection of malformed inputs**: missing content,
-   dangling keywords, bare-symbol recipients. Expected recovery:
-   +3–4 (invalid 4).
-5. **Top-level sexpr vector routing**: call `parse` not
-   `parse-message` when the vector is a sexpr-level test. Expected
-   recovery: +~10 (strings 13).
-
-Doing all five lifts us to roughly 45/48 ≈ 94%, and the remainder
-will be individual judgment calls on oracle ambiguity.
+### Strict-rejection rules (match oracle)
+- Unknown (non-core) performative at top level → `unknown-performative`.
+- Empty list `()` → `empty-message`.
+- tell/ask with no recipient → `missing-recipient`.
+- tell/ask with bare-symbol first arg → `missing-recipient`
+  (the oracle calls this `invalid_agent_id`; either error satisfies
+  the compliance test since we only check for any parse failure).
+- Missing content → `missing-content`.
+- Dangling `:keyword` with no value → `keyword-missing-value`.
+- Unterminated string → `unterminated-string`.
 
 ## Invocation
 
 ```bash
 cd /Users/anuna-02/Code/cbcl-lfe-router
+./scripts/fetch-test-vectors.sh   # once, or whenever upstream changes
 echo '(cbcl-vector-diff:run-all)' | rebar3 lfe repl
 ```
 
 Or per-file:
 
 ```bash
-echo '(cbcl-vector-diff:run "/path/to/vectors/simple.json")' \
+echo '(cbcl-vector-diff:run "vendor/cbcl-rs/test-vectors/messages/simple.json")' \
   | rebar3 lfe repl
 ```
 
-The harness is in `apps/cbcl_router/src/cbcl-vector-diff.lfe`. It
-currently compares `message_type`, `performative`, `recipient`,
-`content` (strings only), and `params` keys. The comparator is
-intentionally shallow — the goal was to sanity-check parser
-agreement, not byte-perfect equivalence with canonical CBCL.
+## What's deliberately outside the current scope
 
-## Next plan
+The `vendor/cbcl-rs/test-vectors/` directory has more categories
+beyond `messages/` that are not yet driven by the harness:
 
-Not this cycle. The minimum end-to-end router flow (HTTP ingress →
-WebSocket dispatch → agent reply → receipt GET) works, and this
-status document makes the parser-correctness roadmap explicit.
-Future `plans/parser-v2.spl` will tackle the five items above in
-order.
+- `sexpr/` — low-level RFC 9804 CSEXP (octet-string length-prefixed
+  form). Not used at the router's wire layer; skipping for now.
+- `dialects/` — dialect definition / verification. Needs Layer 3
+  grammar (`extend`, `protocol`, `shape` clauses).
+- `pipeline/` — template-expansion and pattern-matching against a
+  verified pipeline. Needs dialect runtime.
+- `r1-r4/` — R1–R4 safety constraint verification (no-recursion,
+  resource bounds, core preservation, signature check).
+
+Any of these expands the compliance story; each would be a
+follow-on plan.
+
+## Stronger oracle: fuzz against the Lean binary directly
+
+The JSON oracles are a static snapshot. A more rigorous compliance
+regime would:
+
+1. Generate random CBCL bytes (grammar-directed + vector mutation).
+2. For each input, run through both `cbcl-parse` (the Lean binary)
+   and our `cbcl-parser:parse-message`.
+3. Assert structural output equivalence.
+
+This catches oracle staleness + exercises far more of the input
+space than the 48 curated vectors. Planned as a follow-on
+(`plans/parser-fuzz.spl`).
