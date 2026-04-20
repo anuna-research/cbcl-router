@@ -63,6 +63,34 @@ CBCL is more than a wire format — paired with the router it acts as a DMZ
 between untrusted systems (Slack, webhooks, CLI tools, third-party integrations)
 and trusted internal agents (calendar, tickets, HR, whatever).
 
+The strength of that boundary rests on a deliberate choice of language-theoretic
+complexity class. Per the LangSec tradition, the *computational complexity class
+of an input language* determines the *category of bugs* its parsers can exhibit.
+KQML and FIPA-ACL (CFG) admit stack-based weird machines. MCP and unstructured
+LLM-agent tool-calls (Turing-complete inputs) make validity undecidable. CBCL
+is pinned to **DCFL** — the minimal class that supports nested structure while
+guaranteeing every conformant parser produces the *same* parse tree for every
+input. Parser differential attacks are ruled out by construction, and
+self-extension via dialects stays inside DCFL because dialect definitions are
+themselves valid CBCL messages.
+
+Three safety invariants are machine-checked in Lean 4 and enforced in the Rust
+reference (`../cbcl-rs`), also surfaced here in the LFE port:
+
+- **R1 (No Recursion)** — dialect templates are purely declarative.
+  No cycles, iteration, or reflection.
+- **R2 (Resource Bounds)** — every dialect declares static depth,
+  expansion-size, and verification-time caps, enforced at definition *and*
+  runtime.
+- **R3 (Core Preservation)** — the eight core performatives (`tell`, `ask`,
+  `reply`, `hello`, `bye`, `ok`, `error`, `cancel`) cannot be redefined.
+
+Published as O'Connor, "CBCL: Safe Self-Extending Agent Communication"
+([arXiv:2604.14512](https://arxiv.org/abs/2604.14512)) for the 2026
+LangSec workshop. The paper's closing line frames the stakes: *"formally
+bounding what agents can express to each other is a precondition for
+oversight."*
+
 Every message crossing the boundary is:
 
 - **Authenticated** — bearer tokens at `/ingress/v1/messages` and `/agent/v1`.
