@@ -167,3 +167,16 @@
 (claims agent:claude
   :at "2026-04-20T01:28:35Z"
   (given completed-ingress-post))
+
+(claims agent:claude
+  :at "2026-04-20T01:29:45Z"
+  (given claim-v1-echo-agent)
+  (normally r-cl-state-v1-echo-agent claim-v1-echo-agent state-claimed-v1-echo-agent)
+  (normally r-cl-chain-v1-echo-agent state-claimed-v1-echo-agent claimed-echo-agent)
+)
+
+;; Propagation rules: failures in 'echo-agent' block downstream tasks
+(normally r-propagate-dispatch-roundtrip-from-echo-agent-failed failed-echo-agent upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-echo-agent-permanently-failed permanently-failed-echo-agent upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-echo-agent-stale-v1 stale-v1-echo-agent upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-echo-agent-timeout-v1 timeout-v1-echo-agent upstream-blocked-dispatch-roundtrip)

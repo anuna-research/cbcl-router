@@ -103,17 +103,21 @@
 ;; --------------------------------------------------------------------
 
 (defun derive-capability (message)
-  ;; For SPEC-001: capability = "<dialect>:<verb>". Here we extract
-  ;; the performative from a (lang dialect ...) wrapper.
-  (let ((dialect (maps:get 'dialect message 'undefined))
-        (inner   (maps:get 'message message (map))))
-    (case (tuple dialect (maps:get 'performative inner 'undefined))
+  ;; SPEC-001 convention: capability = "<dialect>:<verb>". The verb is
+  ;; the message content (e.g. "run" in `(ask @router "run" ...)`),
+  ;; not the performative (`ask`).
+  (let* ((dialect (maps:get 'dialect message 'undefined))
+         (inner   (maps:get 'message message (map)))
+         (content (maps:get 'content inner 'undefined)))
+    (case (tuple dialect content)
       ((tuple 'undefined _)
        (tuple 'error 'no-dialect))
       ((tuple _ 'undefined)
-       (tuple 'error 'no-performative))
-      ((tuple d p)
-       (tuple 'ok (iolist_to_binary (list d #":" p)))))))
+       (tuple 'error 'no-content))
+      ((tuple d (tuple 'string verb))
+       (tuple 'ok (iolist_to_binary (list d #":" verb))))
+      (_
+       (tuple 'error 'verb-not-string)))))
 
 (defun generate-receipt-id ()
   (let ((rand (crypto:strong_rand_bytes 8)))
@@ -121,7 +125,30 @@
       (list #"rcp-" (binary:encode_hex rand)))))
 
 (defun send-dispatch (agent-pid receipt-id bytes)
-  (erlang:send agent-pid (tuple 'dispatch-ask receipt-id bytes)))
+  (let ((enriched (inject-thread bytes receipt-id)))
+    (logger:info "dispatch → agent-pid=~p receipt=~s"
+                 (list agent-pid receipt-id))
+    (erlang:send agent-pid (tuple 'dispatch-ask receipt-id enriched))))
+
+;; Minimal string-level injection: add `:thread "<id>"` right before
+;; the final `))` of the (lang <dialect> (perf @x ... )) envelope so
+;; the agent can echo `:thread "<id>"` in its reply and storage can
+;; key both messages under the same receipt.
+;;
+;; This is intentionally crude — the shape of the input is known
+;; (canonical CBCL with exactly two trailing close-parens on
+;; dialect-wrapped asks). A real implementation parses, rebuilds, and
+;; re-canonicalises.
+(defun inject-thread (bytes receipt-id)
+  (let ((sz (byte_size bytes)))
+    (case sz
+      (n (when (>= n 2))
+       (let* ((prefix (binary:part bytes 0 (- n 2)))
+              (suffix (binary:part bytes (- n 2) 2))
+              (kw     (iolist_to_binary
+                       (list #" :thread \"" receipt-id #"\""))))
+         (iolist_to_binary (list prefix kw suffix))))
+      (_ bytes))))
 
 (defun clear-inflight-for (_agent-id _message)
   ;; TODO: remove matching entry from 'cbcl-inflight', clear visibility deadline

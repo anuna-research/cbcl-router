@@ -97,4 +97,8 @@
 
 (defun extract-receipt-id (message)
   (let ((params (maps:get 'params message (map))))
-    (maps:get #"thread" params #"unknown")))
+    (unwrap-string (maps:get #"thread" params #"unknown"))))
+
+(defun unwrap-string
+  (((tuple 'string b)) b)
+  ((other) other))

@@ -56,9 +56,11 @@
 
 (defun websocket_info
   (((tuple 'dispatch-ask receipt-id ask-bytes) state)
-   ;; Dispatcher has selected this agent for an ask. Forward.
-   (tuple 'reply (list (tuple 'binary ask-bytes)) state))
-  ((_info state)
+   (logger:info "websocket_info dispatch-ask: receipt=~s" (list receipt-id))
+   ;; Cowboy 2.x: {Commands, State} where Commands is a list of frames.
+   (tuple (list (tuple 'binary ask-bytes)) state))
+  ((info state)
+   (logger:info "websocket_info other: ~p" (list info))
    (tuple 'ok state)))
 
 (defun terminate (_reason _req state)
@@ -77,32 +79,33 @@
     ((tuple 'ok message)
      (handle-message message bytes state))
     ((tuple 'error _reason)
-     ;; Malformed frame → close with error.
+     ;; Malformed frame → send error frame, keep connection open.
      (let ((err-bytes (format-error #"malformed-cbcl")))
-       (tuple 'reply (list (tuple 'binary err-bytes))
-              state 'hibernate)))))
+       (tuple (list (tuple 'binary err-bytes)) state)))))
 
 (defun handle-message (message _bytes state)
-  (let ((performative (maps:get 'performative message 'undefined))
-        (content      (maps:get 'content      message 'undefined)))
-    (case performative
-      (#"hello"
-       (handle-hello message state))
-      (#"reply"
-       (handle-terminal 'reply message state))
-      (#"error"
-       (handle-terminal 'error message state))
-      (#"tell"
-       (handle-tell message state))
-      (_
-       ;; Unknown performative → error back, stay connected.
-       (tuple 'ok state)))))
+  ;; For `(lang X (perf @router "verb" :kw val ...))` the dialect-
+  ;; message is unwrapped into message; its :message holds the
+  ;; simple-message. When the frame is `(lang ..)` we descend.
+  (let ((inner (maps:get 'message message message)))
+    (let ((performative (maps:get 'performative inner 'undefined))
+          (content      (maps:get 'content      inner 'undefined)))
+      (case performative
+        (#"tell"
+         (case content
+           ((tuple 'string #"hello")     (handle-hello inner state))
+           ((tuple 'string #"progress")  (handle-tell inner state))
+           ((tuple 'string #"heartbeat") (tuple 'ok state))
+           (_                             (tuple 'ok state))))
+        (#"reply"  (handle-terminal 'reply inner state))
+        (#"error"  (handle-terminal 'error inner state))
+        (_         (tuple 'ok state))))))
 
 (defun handle-hello (message state)
   (let* ((params       (maps:get 'params message (map)))
-         (agent-id     (maps:get #"agent-id" params #"unknown"))
-         (capabilities (maps:get #"capabilities" params '()))
-         (dialects     (maps:get #"dialects" params '()))
+         (agent-id     (unwrap-string (maps:get #"agent-id" params #"unknown")))
+         (capabilities (unwrap-list   (maps:get #"capabilities" params '())))
+         (dialects     (unwrap-list   (maps:get #"dialects" params '())))
          (principal    (maps:get 'principal state 'undefined)))
     (cbcl-agent-registry:register agent-id (self) principal
                                   capabilities dialects)
@@ -110,6 +113,15 @@
                  (map 'agent-id     agent-id
                       'capabilities capabilities
                       'dialects     dialects)))))
+
+;; Unwrap AST-tagged string/list back to raw values.
+(defun unwrap-string
+  (((tuple 'string b)) b)
+  ((other) other))
+
+(defun unwrap-list
+  (((cons 'list items)) (lists:map #'unwrap-string/1 items))
+  ((other) other))
 
 (defun handle-tell (message state)
   ;; Progress tell — persist and fan out to subscribers (stubbed).
