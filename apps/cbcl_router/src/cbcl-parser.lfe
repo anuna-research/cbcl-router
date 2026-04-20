@@ -13,9 +13,10 @@
 
 (defmodule cbcl-parser
   (export
-    (parse 1)           ; Binary -> {ok, AST} | {error, Reason}
-    (parse-message 1)   ; Binary -> {ok, Message} | {error, Reason}
-    (to-canonical 1)))  ; AST -> Binary (RFC 9804 canonical form)
+    (parse 1)               ; Binary -> {ok, AST} | {error, Reason}
+    (parse-message 1)       ; Binary -> {ok, Message} | {error, Reason}
+    (parse-message-lax 1)   ; as parse-message but accepts custom performatives
+    (to-canonical 1)))      ; AST -> Binary (RFC 9804 canonical form)
 
 ;; --------------------------------------------------------------------
 ;; public entry points
@@ -33,6 +34,13 @@
 (defun parse-message (bytes)
   (case (parse bytes)
     ((tuple 'ok ast) (ast->message ast))
+    (err             err)))
+
+(defun parse-message-lax (bytes)
+  ;; For messages whose dialect context is provided out-of-band;
+  ;; accepts any symbol as performative.
+  (case (parse bytes)
+    ((tuple 'ok ast) (ast->simple-message-lax ast))
     (err             err)))
 
 ;; --------------------------------------------------------------------

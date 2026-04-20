@@ -128,3 +128,52 @@
 (normally r-propagate-fuzz-against-lean-from-sexpr-csexp-stale-v1 stale-v1-sexpr-csexp upstream-blocked-fuzz-against-lean)
 (normally r-propagate-fuzz-against-lean-from-sexpr-csexp-timeout-v1 timeout-v1-sexpr-csexp upstream-blocked-fuzz-against-lean)
 (normally r-propagate-fuzz-against-lean-from-sexpr-csexp-blocked upstream-blocked-sexpr-csexp upstream-blocked-fuzz-against-lean)
+
+(claims agent:claude
+  :at "2026-04-20T02:42:07Z"
+  (given completed-sexpr-csexp))
+
+(claims agent:claude
+  :at "2026-04-20T02:42:07Z"
+  (given claim-v1-dialects-grammar)
+  (normally r-cl-state-v1-dialects-grammar claim-v1-dialects-grammar state-claimed-v1-dialects-grammar)
+  (normally r-cl-chain-v1-dialects-grammar state-claimed-v1-dialects-grammar claimed-dialects-grammar)
+)
+
+;; Propagation rules: failures in 'dialects-grammar' block downstream tasks
+(normally r-propagate-fuzz-against-lean-from-dialects-grammar-failed failed-dialects-grammar upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-dialects-grammar-permanently-failed permanently-failed-dialects-grammar upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-dialects-grammar-stale-v1 stale-v1-dialects-grammar upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-dialects-grammar-timeout-v1 timeout-v1-dialects-grammar upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-dialects-grammar-blocked upstream-blocked-dialects-grammar upstream-blocked-fuzz-against-lean)
+(normally r-propagate-pipeline-expand-from-dialects-grammar-failed failed-dialects-grammar upstream-blocked-pipeline-expand)
+(normally r-propagate-pipeline-expand-from-dialects-grammar-permanently-failed permanently-failed-dialects-grammar upstream-blocked-pipeline-expand)
+(normally r-propagate-pipeline-expand-from-dialects-grammar-stale-v1 stale-v1-dialects-grammar upstream-blocked-pipeline-expand)
+(normally r-propagate-pipeline-expand-from-dialects-grammar-timeout-v1 timeout-v1-dialects-grammar upstream-blocked-pipeline-expand)
+(normally r-propagate-pipeline-expand-from-dialects-grammar-blocked upstream-blocked-dialects-grammar upstream-blocked-pipeline-expand)
+(normally r-propagate-r1-no-recursion-from-dialects-grammar-failed failed-dialects-grammar upstream-blocked-r1-no-recursion)
+(normally r-propagate-r1-no-recursion-from-dialects-grammar-permanently-failed permanently-failed-dialects-grammar upstream-blocked-r1-no-recursion)
+(normally r-propagate-r1-no-recursion-from-dialects-grammar-stale-v1 stale-v1-dialects-grammar upstream-blocked-r1-no-recursion)
+(normally r-propagate-r1-no-recursion-from-dialects-grammar-timeout-v1 timeout-v1-dialects-grammar upstream-blocked-r1-no-recursion)
+(normally r-propagate-r1-no-recursion-from-dialects-grammar-blocked upstream-blocked-dialects-grammar upstream-blocked-r1-no-recursion)
+(normally r-propagate-r2-resource-from-dialects-grammar-failed failed-dialects-grammar upstream-blocked-r2-resource)
+(normally r-propagate-r2-resource-from-dialects-grammar-permanently-failed permanently-failed-dialects-grammar upstream-blocked-r2-resource)
+(normally r-propagate-r2-resource-from-dialects-grammar-stale-v1 stale-v1-dialects-grammar upstream-blocked-r2-resource)
+(normally r-propagate-r2-resource-from-dialects-grammar-timeout-v1 timeout-v1-dialects-grammar upstream-blocked-r2-resource)
+(normally r-propagate-r2-resource-from-dialects-grammar-blocked upstream-blocked-dialects-grammar upstream-blocked-r2-resource)
+(normally r-propagate-r3-core-preserved-from-dialects-grammar-failed failed-dialects-grammar upstream-blocked-r3-core-preserved)
+(normally r-propagate-r3-core-preserved-from-dialects-grammar-permanently-failed permanently-failed-dialects-grammar upstream-blocked-r3-core-preserved)
+(normally r-propagate-r3-core-preserved-from-dialects-grammar-stale-v1 stale-v1-dialects-grammar upstream-blocked-r3-core-preserved)
+(normally r-propagate-r3-core-preserved-from-dialects-grammar-timeout-v1 timeout-v1-dialects-grammar upstream-blocked-r3-core-preserved)
+(normally r-propagate-r3-core-preserved-from-dialects-grammar-blocked upstream-blocked-dialects-grammar upstream-blocked-r3-core-preserved)
+(normally r-propagate-r4-signatures-from-dialects-grammar-failed failed-dialects-grammar upstream-blocked-r4-signatures)
+(normally r-propagate-r4-signatures-from-dialects-grammar-permanently-failed permanently-failed-dialects-grammar upstream-blocked-r4-signatures)
+(normally r-propagate-r4-signatures-from-dialects-grammar-stale-v1 stale-v1-dialects-grammar upstream-blocked-r4-signatures)
+(normally r-propagate-r4-signatures-from-dialects-grammar-timeout-v1 timeout-v1-dialects-grammar upstream-blocked-r4-signatures)
+(normally r-propagate-r4-signatures-from-dialects-grammar-blocked upstream-blocked-dialects-grammar upstream-blocked-r4-signatures)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-pipeline-pattern-from-pipeline-expand-blocked upstream-blocked-pipeline-expand upstream-blocked-pipeline-pattern)
+(normally r-propagate-fuzz-against-lean-from-r1-no-recursion-blocked upstream-blocked-r1-no-recursion upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r2-resource-blocked upstream-blocked-r2-resource upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r3-core-preserved-blocked upstream-blocked-r3-core-preserved upstream-blocked-fuzz-against-lean)

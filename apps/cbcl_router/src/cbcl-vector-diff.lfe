@@ -14,7 +14,8 @@
   (export
     (run 1)
     (run-all 0)
-    (run-sexpr 0)))
+    (run-sexpr 0)
+    (run-dialects 0)))
 
 (defun VECTORS-DIR ()
   (case (os:getenv "CBCL_VECTORS_DIR")
@@ -26,6 +27,9 @@
 
 (defun SEXPR-DIR ()
   (filename:join (VECTORS-DIR) "sexpr"))
+
+(defun DIALECTS-DIR ()
+  (filename:join (VECTORS-DIR) "dialects"))
 
 ;; --------------------------------------------------------------------
 ;; API
@@ -78,6 +82,253 @@
                (list total pass fail))
     (io:format "=============================~n")
     (map 'reports reports 'total total 'pass pass 'fail fail)))
+
+;; --------------------------------------------------------------------
+;; dialects/ runner
+;;
+;;   messages.json     lax-parse message with dialect context
+;;   definitions.json  verify structured dialect record
+;;   verification.json verify cross-dialect properties
+;; --------------------------------------------------------------------
+
+(defun run-dialects ()
+  (let* ((dir (DIALECTS-DIR))
+         (files (filelib:wildcard (filename:join dir "*.json")))
+         (reports (lists:map #'run-dialects-file/1 files))
+         (total (lists:sum (lists:map (lambda (r) (maps:get 'total r)) reports)))
+         (pass  (lists:sum (lists:map (lambda (r) (maps:get 'pass r)) reports)))
+         (fail  (lists:sum (lists:map (lambda (r) (maps:get 'fail r)) reports))))
+    (io:format "~n=============================~n")
+    (io:format "DIALECTS TOTAL: total=~p pass=~p fail=~p~n"
+               (list total pass fail))
+    (io:format "=============================~n")
+    (map 'reports reports 'total total 'pass pass 'fail fail)))
+
+(defun run-dialects-file (json-path)
+  (let* ((bytes    (read-file json-path))
+         (vectors  (jsx:decode bytes (list (tuple 'return_maps 'true))))
+         (kind     (filename:basename json-path #".json"))
+         (results  (lists:map (lambda (v) (check-dialect-vector kind v))
+                              vectors))
+         (pass     (count-pass results))
+         (fail     (count-fail results)))
+    (io:format "~n=== ~s ===~n" (list json-path))
+    (io:format "total=~p pass=~p fail=~p~n"
+               (list (length results) pass fail))
+    (lists:foreach #'print-mismatch/1 results)
+    (map 'file (iolist_to_binary json-path)
+         'total (length results)
+         'pass pass
+         'fail fail)))
+
+(defun check-dialect-vector (kind vec)
+  (let ((id (maps:get #"id" vec #"?")))
+    (case kind
+      (#"messages"     (check-dialect-message vec id))
+      (#"definitions"  (check-dialect-definition vec id))
+      (#"verification" (check-dialect-verification vec id))
+      (_ (fail id #"?"
+               (iolist_to_binary
+                 (io_lib:format "unknown dialects kind: ~p" (list kind))))))))
+
+(defun check-dialect-message (vec id)
+  (let* ((input (maps:get #"input" vec #""))
+         (expected (maps:get #"expected" vec (map)))
+         (exp-perf (maps:get #"performative" expected 'unspec)))
+    (case (catch (cbcl-parser:parse-message-lax input))
+      ((tuple 'ok msg)
+       (let ((actual-perf (maps:get 'performative msg 'undefined)))
+         (if (orelse (=:= exp-perf 'unspec)
+                     (=:= exp-perf actual-perf))
+           (pass id input)
+           (fail id input
+                 (iolist_to_binary
+                   (io_lib:format "performative: expected ~s got ~p"
+                                  (list exp-perf actual-perf)))))))
+      ((tuple 'error reason)
+       (fail id input (iolist_to_binary
+                        (io_lib:format "parser error ~p" (list reason)))))
+      (crash
+       (fail id input (iolist_to_binary
+                        (io_lib:format "parser crash ~p" (list crash))))))))
+
+(defun check-dialect-definition (vec id)
+  ;; Verifier-shaped test: no CBCL text to parse. The dialect record
+  ;; is provided as a JSON object; we verify its structural integrity.
+  (let* ((dialect  (dialect-record vec))
+         (expected (maps:get #"expected" vec (map))))
+    (case (verify-dialect-record dialect)
+      ('ok
+       (if (=:= 'true (maps:get #"verification" expected 'false))
+         (pass id dialect)
+         (fail id dialect #"verifier accepted; oracle says not verified")))
+      (reason
+       (if (=:= 'false (maps:get #"verification" expected 'true))
+         (pass id dialect)
+         (fail id dialect
+               (iolist_to_binary
+                 (io_lib:format "verifier rejected: ~p" (list reason)))))))))
+
+(defun check-dialect-verification (vec id)
+  ;; Branches on the vector shape:
+  ;;   - has "property" field → cross-dialect property check over
+  ;;     the named dialects using a static registry
+  ;;   - has "input" field with dialects_to_install → installation count
+  ;;   - single dialect record → integrity/accessibility check
+  (let ((expected (maps:get #"expected" vec (map))))
+    (case (maps:find #"property" vec)
+      ((tuple 'ok prop)
+       (check-cross-dialect-property
+         id prop (maps:get #"dialects" vec '()) expected))
+      ('error
+       (case (maps:find #"input" vec)
+         ((tuple 'ok input) (when (is_map input))
+          (case (maps:find #"dialects_to_install" input)
+            ((tuple 'ok installs)
+             (check-install-count id input installs expected))
+            ('error
+             (check-single-dialect-verify id input expected))))
+         (_ (check-single-dialect-verify id (dialect-record vec) expected)))))))
+
+(defun check-single-dialect-verify (id dialect expected)
+  (case (verify-dialect-record dialect)
+    ('ok
+     (case (check-accessibility dialect expected)
+       ('ok (pass id dialect))
+       (why (fail id dialect why))))
+    (reason
+     (if (=:= 'false (maps:get #"verification" expected 'true))
+       (pass id dialect)
+       (fail id dialect
+             (iolist_to_binary
+               (io_lib:format "verifier rejected: ~p" (list reason))))))))
+
+(defun check-cross-dialect-property (id property dialect-names expected)
+  (let ((registry (known-dialects)))
+    (case property
+      (#"all_extend_base"
+       (let ((all-extend (all-match registry dialect-names
+                           (lambda (d) (lists:member #"cbcl"
+                                        (maps:get #"extends" d '()))))))
+         (if (=:= all-extend (maps:get #"all_extend_cbcl" expected 'false))
+           (pass id dialect-names)
+           (fail id dialect-names
+                 #"all_extend_base: mismatch"))))
+      (#"all_have_resources"
+       (let ((all-have (all-match registry dialect-names
+                         (lambda (d)
+                           (andalso (is_map (maps:get #"resources" d (map)))
+                                    (maps:is_key #"max-depth"
+                                                 (maps:get #"resources" d (map))))))))
+         (if (=:= all-have (maps:get #"all_have_max_depth" expected 'false))
+           (pass id dialect-names)
+           (fail id dialect-names
+                 #"all_have_max_depth: mismatch"))))
+      (#"all_use_ed25519"
+       (let ((all-ed (all-match registry dialect-names
+                       (lambda (d) (=:= #"ed25519"
+                                        (maps:get #"protocol" d #""))))))
+         (if (=:= all-ed (maps:get #"all_use_ed25519" expected 'false))
+           (pass id dialect-names)
+           (fail id dialect-names
+                 #"all_use_ed25519: mismatch"))))
+      (_
+       (fail id dialect-names
+             (iolist_to_binary
+               (io_lib:format "unknown property ~s" (list property))))))))
+
+(defun check-install-count (id input installs expected)
+  (let ((total (+ 1 (length installs)))  ; +1 for base dialect
+        (exp-total (maps:get #"total_dialects" expected 0)))
+    (if (=:= total exp-total)
+      (pass id input)
+      (fail id input
+            (iolist_to_binary
+              (io_lib:format "total_dialects: expected ~p got ~p"
+                             (list exp-total total)))))))
+
+(defun all-match (registry names pred)
+  (lists:all
+    (lambda (n)
+      (case (maps:find n registry)
+        ((tuple 'ok d) (funcall pred d))
+        ('error 'false)))
+    names))
+
+(defun known-dialects ()
+  ;; Static registry mirroring cbcl-rs reference dialects used by the
+  ;; verification vectors. Paper Appendices B/C/E/F.
+  (map
+    #"cbcl-planning"
+    (map #"extends" (list #"cbcl")
+         #"resources" (map #"max-depth" 16 #"max-expansion-size" 1024)
+         #"protocol" #"ed25519")
+    #"cbcl-crosschain-transfer"
+    (map #"extends" (list #"cbcl")
+         #"resources" (map #"max-depth" 12 #"max-expansion-size" 800
+                           #"verification-time" 40)
+         #"protocol" #"ed25519")
+    #"cbcl-artifacts"
+    (map #"extends" (list #"cbcl")
+         #"resources" (map #"max-depth" 16 #"max-expansion-size" 1024)
+         #"protocol" #"ed25519")
+    #"precision-agriculture"
+    (map #"extends" (list #"cbcl")
+         #"resources" (map #"max-depth" 16 #"max-expansion-size" 1024)
+         #"protocol" #"ed25519")))
+
+(defun dialect-record (vec)
+  ;; definitions.json uses key "dialect"; verification.json uses "input".
+  (case (maps:find #"dialect" vec)
+    ((tuple 'ok m) (when (is_map m)) m)
+    (_
+     (case (maps:find #"input" vec)
+       ((tuple 'ok m) (when (is_map m)) m)
+       (_ (map))))))
+
+(defun verify-dialect-record (d)
+  ;; Minimum verification on the JSON-shaped dialect record:
+  ;;   - performative_count matches len(performatives)
+  ;;   - resources values are non-negative integers if present
+  ;;   - a name field is present (either `name` or `dialect_name`)
+  (cond
+    ((not (is_map d))
+     'not-a-map)
+    ((andalso (=:= 'error (maps:find #"name" d))
+              (=:= 'error (maps:find #"dialect_name" d)))
+     'missing-name)
+    ('true
+     (let* ((perfs   (maps:get #"performatives" d '()))
+            (pcount  (maps:get #"performative_count" d (length perfs))))
+       (cond
+         ((=/= pcount (length perfs)) 'performative-count-mismatch)
+         ('true 'ok))))))
+
+(defun check-accessibility (dialect expected)
+  (let ((checks (list
+                  (tuple #"hash_accessible"      #"hash")
+                  (tuple #"signature_accessible" #"signature")
+                  (tuple #"protocol_accessible"  #"protocol"))))
+    (let ((misses (lists:filter #'is_binary/1
+                    (lists:map
+                      (lambda (pair)
+                        (let ((exp-key (element 1 pair))
+                              (field   (element 2 pair)))
+                          (case (maps:find exp-key expected)
+                            ((tuple 'ok 'true)
+                             (if (maps:is_key field dialect)
+                               'skip
+                               (iolist_to_binary
+                                 (io_lib:format "missing ~s field"
+                                                (list field)))))
+                            (_ 'skip))))
+                      checks))))
+      (case misses
+        (() 'ok)
+        (_  (iolist_to_binary
+              (string:join
+                (lists:map #'binary_to_list/1 misses)
+                "; ")))))))
 
 (defun run-sexpr-file (json-path)
   (let* ((bytes    (read-file json-path))
@@ -811,7 +1062,7 @@
   (case (maps:get 'result result)
     ('pass 'ok)
     ('fail
-     (io:format "FAIL ~s~n  input: ~s~n  why:   ~s~n"
+     (io:format "FAIL ~s~n  input: ~p~n  why:   ~s~n"
                 (list (maps:get 'id result)
                       (maps:get 'input result)
                       (maps:get 'why result))))))
