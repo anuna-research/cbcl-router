@@ -1,0 +1,137 @@
+; =============================================================================
+; cbcl-lfe-router — minimal end-to-end plan
+;
+; Goal: prove the router can round-trip a CBCL ask from an HTTP ingress,
+; through dispatch to a connected WebSocket agent, back through a reply,
+; and out via a receipt GET — all byte-identical.
+;
+; Deliberately minimal. No supervision policies, no argon2, no mnesia,
+; no firehose, no RFC 9421 webhooks yet. Those come after "it works".
+; =============================================================================
+
+(meta plan
+  (id "cbcl-lfe-router-e2e")
+  (title "End-to-end smoke flow")
+  (status "active")
+  (created "2026-04-20")
+  (description "Minimal HTTP-ingress → WS-dispatch → agent-reply → receipt-GET round trip."))
+
+; --- AGENTS ---
+(given agent-claude-available)
+
+; --- TASKS ---
+(given task-shell-boot)
+(given task-healthz)
+(given task-echo-agent)
+(given task-ingress-post)
+(given task-dispatch-roundtrip)
+(given task-receipt-get)
+(given task-demo-script)
+
+; --- TASK METADATA ---
+(meta task-shell-boot
+  (description "rebar3 shell starts cleanly; cbcl_router app reaches 'started' state; Cowboy listens on 127.0.0.1:18080.")
+  (acceptance "rebar3 shell prints 'cbcl-lfe-router listening on 127.0.0.1:18080' and the supervision tree is visible via whereis/1 for cbcl-router-sup, cbcl-dispatcher, cbcl-agent-registry, cbcl-storage."))
+
+(meta task-healthz
+  (description "GET /healthz returns 200 {\"status\":\"ok\"}; GET /readyz returns 200 once supervisor is up.")
+  (acceptance "curl smoke test passes for both endpoints."))
+
+(meta task-echo-agent
+  (description "Minimal echo agent: small script (Python or LFE) that opens a WebSocket to /agent/v1 with shared-secret auth, sends hello declaring capability 'elf:echo', replies to every ask with a reply echoing the content.")
+  (acceptance "Script connects, stays connected through a heartbeat cycle, and replies to at least one dispatched ask."))
+
+(meta task-ingress-post
+  (description "HTTP POST /ingress/v1/messages accepts a valid shared-secret-authenticated CBCL ask, returns 202 with receipt_id + seq + capability. Error paths: 401 on missing auth, 400 on malformed CBCL.")
+  (acceptance "curl smoke: happy path + both error paths all behave correctly. Receipt is appended to cbcl-storage ETS table keyed by {receipt_id, 0}."))
+
+(meta task-dispatch-roundtrip
+  (description "A POSTed ask for capability 'elf:echo' is dispatched over WebSocket to the echo agent; the agent's reply lands in cbcl-storage at the next seq. Storage reflects the full conversation bytes.")
+  (acceptance "ets:tab2list('cbcl-messages') after the roundtrip shows {{receipt_id, 0}, ask, ...} and {{receipt_id, 1}, reply, ...}, both with byte-identical wire content."))
+
+(meta task-receipt-get
+  (description "Add cbcl-receipt-handler as a Cowboy handler on GET /receipts/<receipt_id>. Returns the full message sequence as newline-delimited canonical CBCL bytes (Content-Type: application/cbcl).")
+  (acceptance "curl GET /receipts/<id> returns the concatenated wire bytes for the dispatched ask + agent reply, byte-identical to what went in."))
+
+(meta task-demo-script
+  (description "scripts/demo.sh wraps the full sequence: starts rebar3 shell in the background, starts the echo agent, POSTs an ask, waits for completion, GETs the receipt, prints the result, tears everything down.")
+  (acceptance "One-line invocation './scripts/demo.sh' runs green and exits 0."))
+
+; --- DEPENDENCIES ---
+; shell-boot has no deps (first task)
+(given no-deps-shell-boot)
+
+; --- READINESS RULES ---
+; shell-boot is ready immediately
+(normally r-ready-shell-boot
+  (and task-shell-boot no-deps-shell-boot)
+  ready-shell-boot)
+
+; healthz is ready once shell boots
+(normally r-ready-healthz
+  completed-shell-boot
+  ready-healthz)
+
+; echo-agent needs shell up (to connect to)
+(normally r-ready-echo-agent
+  completed-shell-boot
+  ready-echo-agent)
+
+; ingress-post needs shell up (to POST to)
+(normally r-ready-ingress-post
+  completed-shell-boot
+  ready-ingress-post)
+
+; dispatch-roundtrip needs both echo-agent and ingress-post working
+(normally r-ready-dispatch-roundtrip
+  (and completed-echo-agent completed-ingress-post)
+  ready-dispatch-roundtrip)
+
+; receipt-get needs dispatch working (so there's something in the log)
+(normally r-ready-receipt-get
+  completed-dispatch-roundtrip
+  ready-receipt-get)
+
+; demo-script is the capstone
+(normally r-ready-demo-script
+  completed-receipt-get
+  ready-demo-script)
+
+; --- ASSIGNMENT RULES ---
+(normally r-assign-shell-boot         (and ready-shell-boot         agent-claude-available) assign-to-shell-boot-claude)
+(normally r-assign-healthz            (and ready-healthz            agent-claude-available) assign-to-healthz-claude)
+(normally r-assign-echo-agent         (and ready-echo-agent         agent-claude-available) assign-to-echo-agent-claude)
+(normally r-assign-ingress-post       (and ready-ingress-post       agent-claude-available) assign-to-ingress-post-claude)
+(normally r-assign-dispatch-roundtrip (and ready-dispatch-roundtrip agent-claude-available) assign-to-dispatch-roundtrip-claude)
+(normally r-assign-receipt-get        (and ready-receipt-get        agent-claude-available) assign-to-receipt-get-claude)
+(normally r-assign-demo-script        (and ready-demo-script        agent-claude-available) assign-to-demo-script-claude)
+
+(claims agent:claude
+  :at "2026-04-20T01:25:11Z"
+  (given claim-v1-shell-boot)
+  (normally r-cl-state-v1-shell-boot claim-v1-shell-boot state-claimed-v1-shell-boot)
+  (normally r-cl-chain-v1-shell-boot state-claimed-v1-shell-boot claimed-shell-boot)
+)
+
+;; Propagation rules: failures in 'shell-boot' block downstream tasks
+(normally r-propagate-echo-agent-from-shell-boot-failed failed-shell-boot upstream-blocked-echo-agent)
+(normally r-propagate-echo-agent-from-shell-boot-permanently-failed permanently-failed-shell-boot upstream-blocked-echo-agent)
+(normally r-propagate-echo-agent-from-shell-boot-stale-v1 stale-v1-shell-boot upstream-blocked-echo-agent)
+(normally r-propagate-echo-agent-from-shell-boot-timeout-v1 timeout-v1-shell-boot upstream-blocked-echo-agent)
+(normally r-propagate-echo-agent-from-shell-boot-blocked upstream-blocked-shell-boot upstream-blocked-echo-agent)
+(normally r-propagate-healthz-from-shell-boot-failed failed-shell-boot upstream-blocked-healthz)
+(normally r-propagate-healthz-from-shell-boot-permanently-failed permanently-failed-shell-boot upstream-blocked-healthz)
+(normally r-propagate-healthz-from-shell-boot-stale-v1 stale-v1-shell-boot upstream-blocked-healthz)
+(normally r-propagate-healthz-from-shell-boot-timeout-v1 timeout-v1-shell-boot upstream-blocked-healthz)
+(normally r-propagate-healthz-from-shell-boot-blocked upstream-blocked-shell-boot upstream-blocked-healthz)
+(normally r-propagate-ingress-post-from-shell-boot-failed failed-shell-boot upstream-blocked-ingress-post)
+(normally r-propagate-ingress-post-from-shell-boot-permanently-failed permanently-failed-shell-boot upstream-blocked-ingress-post)
+(normally r-propagate-ingress-post-from-shell-boot-stale-v1 stale-v1-shell-boot upstream-blocked-ingress-post)
+(normally r-propagate-ingress-post-from-shell-boot-timeout-v1 timeout-v1-shell-boot upstream-blocked-ingress-post)
+(normally r-propagate-ingress-post-from-shell-boot-blocked upstream-blocked-shell-boot upstream-blocked-ingress-post)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-dispatch-roundtrip-from-echo-agent-blocked upstream-blocked-echo-agent upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-ingress-post-blocked upstream-blocked-ingress-post upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-receipt-get-from-dispatch-roundtrip-blocked upstream-blocked-dispatch-roundtrip upstream-blocked-receipt-get)
+(normally r-propagate-demo-script-from-receipt-get-blocked upstream-blocked-receipt-get upstream-blocked-demo-script)

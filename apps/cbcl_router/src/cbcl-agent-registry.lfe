@@ -69,7 +69,7 @@
 (defun init (_args)
   (ets:new (TABLE) (list 'set 'protected 'named_table
                          (tuple 'keypos 1)
-                         'read_concurrency))
+                         (tuple 'read_concurrency 'true)))
   (tuple 'ok (map 'monitors (map))))
 
 (defun handle_call
