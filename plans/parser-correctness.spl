@@ -81,3 +81,69 @@
 (normally r-propagate-fix-simple-from-run-simple-blocked upstream-blocked-run-simple upstream-blocked-fix-simple)
 (normally r-propagate-run-rest-from-fix-simple-blocked upstream-blocked-fix-simple upstream-blocked-run-rest)
 (normally r-propagate-summary-from-run-rest-blocked upstream-blocked-run-rest upstream-blocked-summary)
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given completed-diff-harness))
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given claim-v1-run-simple)
+  (normally r-cl-state-v1-run-simple claim-v1-run-simple state-claimed-v1-run-simple)
+  (normally r-cl-chain-v1-run-simple state-claimed-v1-run-simple claimed-run-simple)
+)
+
+;; Propagation rules: failures in 'run-simple' block downstream tasks
+(normally r-propagate-fix-simple-from-run-simple-failed failed-run-simple upstream-blocked-fix-simple)
+(normally r-propagate-fix-simple-from-run-simple-permanently-failed permanently-failed-run-simple upstream-blocked-fix-simple)
+(normally r-propagate-fix-simple-from-run-simple-stale-v1 stale-v1-run-simple upstream-blocked-fix-simple)
+(normally r-propagate-fix-simple-from-run-simple-timeout-v1 timeout-v1-run-simple upstream-blocked-fix-simple)
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given completed-run-simple))
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given claim-v1-fix-simple)
+  (normally r-cl-state-v1-fix-simple claim-v1-fix-simple state-claimed-v1-fix-simple)
+  (normally r-cl-chain-v1-fix-simple state-claimed-v1-fix-simple claimed-fix-simple)
+)
+
+;; Propagation rules: failures in 'fix-simple' block downstream tasks
+(normally r-propagate-run-rest-from-fix-simple-failed failed-fix-simple upstream-blocked-run-rest)
+(normally r-propagate-run-rest-from-fix-simple-permanently-failed permanently-failed-fix-simple upstream-blocked-run-rest)
+(normally r-propagate-run-rest-from-fix-simple-stale-v1 stale-v1-fix-simple upstream-blocked-run-rest)
+(normally r-propagate-run-rest-from-fix-simple-timeout-v1 timeout-v1-fix-simple upstream-blocked-run-rest)
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given completed-fix-simple))
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given claim-v1-run-rest)
+  (normally r-cl-state-v1-run-rest claim-v1-run-rest state-claimed-v1-run-rest)
+  (normally r-cl-chain-v1-run-rest state-claimed-v1-run-rest claimed-run-rest)
+)
+
+;; Propagation rules: failures in 'run-rest' block downstream tasks
+(normally r-propagate-summary-from-run-rest-failed failed-run-rest upstream-blocked-summary)
+(normally r-propagate-summary-from-run-rest-permanently-failed permanently-failed-run-rest upstream-blocked-summary)
+(normally r-propagate-summary-from-run-rest-stale-v1 stale-v1-run-rest upstream-blocked-summary)
+(normally r-propagate-summary-from-run-rest-timeout-v1 timeout-v1-run-rest upstream-blocked-summary)
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given completed-run-rest))
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given claim-v1-summary)
+  (normally r-cl-state-v1-summary claim-v1-summary state-claimed-v1-summary)
+  (normally r-cl-chain-v1-summary state-claimed-v1-summary claimed-summary)
+)
+
+(claims agent:claude
+  :at "2026-04-20T01:54:40Z"
+  (given completed-summary))
