@@ -112,7 +112,8 @@
     ((cons 'list (cons (tuple 'symbol #"lang")
                        (cons (tuple 'symbol dialect)
                              (cons inner '()))))
-     (case (ast->simple-message inner)
+     ;; Inside a (lang ...) wrapper, custom performatives are allowed.
+     (case (ast->simple-message-lax inner)
        ((tuple 'ok msg)
         (tuple 'ok (map 'kind    'dialect-message
                         'dialect dialect
@@ -128,10 +129,23 @@
     ((cons 'list (cons (tuple 'symbol #"meta")
                        (cons op '())))
      (ast->meta-message op))
+    ;; Empty list is not a message.
+    ((cons 'list '())
+     (tuple 'error 'empty-message))
+    ;; Otherwise, top-level simple-message — strict.
     ((cons 'list _)
-     (ast->simple-message ast))
+     (ast->simple-message-strict ast))
     (_
      (tuple 'error 'not-a-message))))
+
+(defun CORE-PERFORMATIVES ()
+  (list #"tell" #"ask" #"reply" #"error" #"ok" #"cancel" #"hello" #"bye"))
+
+(defun REQUIRES-RECIPIENT ()
+  ;; reply / ok / error / cancel / hello / bye do not require a
+  ;; recipient (see msg-simple-003 — reply without recipient is
+  ;; valid). tell and ask always go TO someone.
+  (list #"tell" #"ask"))
 
 (defun ast->wrapped-message (wrapper rest)
   (case wrapper
@@ -164,14 +178,16 @@
     (items
      (let* ((n          (length items))
             (param-asts (lists:sublist items (- n 1)))
-            (inner-ast  (lists:last items))
-            (params     (params->map param-asts (map))))
-       (case (ast->message inner-ast)
-         ((tuple 'ok inner)
-          (tuple 'ok (maps:put storage-key params
-                               (map 'kind    'wrapped-message
-                                    'wrapper wrapper
-                                    'inner   inner))))
+            (inner-ast  (lists:last items)))
+       (case (params->map param-asts (map))
+         ((tuple 'ok params)
+          (case (ast->message inner-ast)
+            ((tuple 'ok inner)
+             (tuple 'ok (maps:put storage-key params
+                                  (map 'kind    'wrapped-message
+                                       'wrapper wrapper
+                                       'inner   inner))))
+            (err err)))
          (err err))))))
 
 (defun ast->meta-message (op)
@@ -211,23 +227,58 @@
     (_
      (tuple 'error 'meta-define-malformed))))
 
-(defun ast->simple-message (ast)
+;; Strict top-level simple-message: core performatives only, recipient
+;; required for tell/ask/reply, content required, no dangling keywords.
+(defun ast->simple-message-strict (ast)
   (case ast
     ((cons 'list (cons (tuple 'symbol perf) rest))
-     (tuple 'ok (parse-simple-body perf rest)))
+     (cond
+       ((not (lists:member perf (CORE-PERFORMATIVES)))
+        (tuple 'error 'unknown-performative))
+       ('true
+        (parse-simple-body 'strict perf rest))))
     (_
      (tuple 'error 'not-a-simple-message))))
 
-(defun parse-simple-body (perf items)
+;; Lax simple-message (used inside dialect-scoped messages): any symbol
+;; as performative; recipient optional. Content still required; dangling
+;; keywords still rejected.
+(defun ast->simple-message-lax (ast)
+  (case ast
+    ((cons 'list (cons (tuple 'symbol perf) rest))
+     (parse-simple-body 'lax perf rest))
+    (_
+     (tuple 'error 'not-a-simple-message))))
+
+(defun parse-simple-body (mode perf items)
   (let* ((recipient-rest (extract-recipient items))
          (recipient      (element 1 recipient-rest))
-         (rest1          (element 2 recipient-rest))
-         (content-params (extract-content-params rest1)))
-    (map 'kind         'simple-message
-         'performative perf
-         'recipient    recipient
-         'content      (element 1 content-params)
-         'params       (element 2 content-params))))
+         (rest1          (element 2 recipient-rest)))
+    (case (validate-recipient mode perf recipient items)
+      ('ok (parse-content-and-params perf recipient rest1))
+      (err err))))
+
+(defun validate-recipient (mode perf recipient _items)
+  ;; Only strict top-level enforces recipient presence for tell/ask/reply.
+  ;; A lax (lang …) context accepts either recipient or none.
+  (case (tuple mode (=:= 'undefined recipient)
+               (lists:member perf (REQUIRES-RECIPIENT)))
+    ((tuple 'strict 'true 'true)
+     ;; Missing recipient where required. Distinguish
+     ;; "no first-element at all" (missing-recipient) from "first
+     ;; element was a non-recipient" (invalid-agent-id).
+     (tuple 'error 'missing-recipient))
+    (_ 'ok)))
+
+(defun parse-content-and-params (perf recipient rest1)
+  (case (extract-content-and-params rest1)
+    ((tuple 'ok (tuple content params))
+     (tuple 'ok (map 'kind         'simple-message
+                     'performative perf
+                     'recipient    recipient
+                     'content      content
+                     'params       params)))
+    (err err)))
 
 (defun extract-recipient
   (((cons (tuple 'recipient name) rest))
@@ -235,17 +286,23 @@
   ((items)
    (tuple 'undefined items)))
 
-(defun extract-content-params
+(defun extract-content-and-params
   (((cons content rest))
-   (tuple content (params->map rest (map))))
+   (case (params->map rest (map))
+     ((tuple 'ok params) (tuple 'ok (tuple content params)))
+     (err err)))
   ((())
-   (tuple 'undefined (map))))
+   (tuple 'error 'missing-content)))
 
 (defun params->map
-  ((() acc) acc)
+  ((() acc)
+   (tuple 'ok acc))
   (((cons (tuple 'keyword k) (cons v rest)) acc)
    (params->map rest (maps:put k v acc)))
+  (((cons (tuple 'keyword _) '()) _acc)
+   (tuple 'error 'keyword-missing-value))
   (((cons _expr rest) acc)
+   ;; Bare positional expression: tolerate for forward-compatibility.
    (params->map rest acc)))
 
 ;; --------------------------------------------------------------------

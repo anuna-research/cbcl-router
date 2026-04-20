@@ -132,3 +132,24 @@
 (normally r-propagate-all-green-from-parser-wrapped-permanently-failed permanently-failed-parser-wrapped upstream-blocked-all-green)
 (normally r-propagate-all-green-from-parser-wrapped-stale-v1 stale-v1-parser-wrapped upstream-blocked-all-green)
 (normally r-propagate-all-green-from-parser-wrapped-timeout-v1 timeout-v1-parser-wrapped upstream-blocked-all-green)
+
+(claims agent:claude
+  :at "2026-04-20T02:14:44Z"
+  (given completed-parser-wrapped))
+
+(claims agent:claude
+  :at "2026-04-20T02:14:44Z"
+  (given claim-v1-parser-meta)
+  (normally r-cl-state-v1-parser-meta claim-v1-parser-meta state-claimed-v1-parser-meta)
+  (normally r-cl-chain-v1-parser-meta state-claimed-v1-parser-meta claimed-parser-meta)
+)
+
+;; Propagation rules: failures in 'parser-meta' block downstream tasks
+(normally r-propagate-all-green-from-parser-meta-failed failed-parser-meta upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-meta-permanently-failed permanently-failed-parser-meta upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-meta-stale-v1 stale-v1-parser-meta upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-meta-timeout-v1 timeout-v1-parser-meta upstream-blocked-all-green)
+
+(claims agent:claude
+  :at "2026-04-20T02:14:44Z"
+  (given completed-parser-meta))
