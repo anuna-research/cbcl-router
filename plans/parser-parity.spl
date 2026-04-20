@@ -278,3 +278,7 @@
   (normally r-cl-state-v1-fuzz-against-lean claim-v1-fuzz-against-lean state-claimed-v1-fuzz-against-lean)
   (normally r-cl-chain-v1-fuzz-against-lean state-claimed-v1-fuzz-against-lean claimed-fuzz-against-lean)
 )
+
+(claims agent:claude
+  :at "2026-04-20T03:11:33Z"
+  (given completed-fuzz-against-lean))

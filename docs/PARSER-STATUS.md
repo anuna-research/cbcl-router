@@ -1,112 +1,128 @@
-# Parser correctness — status against cbcl-rs Lean 4 reference
+# Parser parity — status against cbcl-rs reference
 
-`cbcl-vector-diff:run-all` runs our LFE `cbcl-parser` against the
-cbcl-rs message test vectors. The JSON oracles are derived from the
-machine-checked `cbcl-parse` Lean binary.
+Our LFE parser is compliance-tested against the cbcl-rs test-vector
+corpus (the Lean-4-derived JSON oracles) and fuzz-tested against the
+live Lean 4 binary at vendor/cbcl-rs/lean-cbcl/.lake/build/bin/cbcl-parse.
 
 Vectors are fetched on demand from `codeberg.org/anuna/cbcl-rs` via
-`scripts/fetch-test-vectors.sh` (pinned to a specific commit) — they
-are not vendored into this repo.
+`scripts/fetch-test-vectors.sh` — pinned to a specific commit for
+reproducibility. They are not vendored into this repo.
 
-## Compliance
+## Compliance on static JSON oracles (156/156)
 
 ```
-canonicalization.json  total=3  pass=3
-invalid.json           total=7  pass=7
-lang.json              total=2  pass=2
-meta.json              total=5  pass=5
-simple.json            total=11 pass=11
-strings.json           total=14 pass=14
-wrapped.json           total=6  pass=6
-------------------------------------------------
-GRAND TOTAL            total=48 pass=48  (100%)
+messages/    48/48   simple / dialect / meta / wrapped / canonical
+                     serialisation, core + lax performatives,
+                     strict-rejection rules
+sexpr/       31/31   RFC 9804 CSEXP parse / serialize / round-trip /
+                     errors; hinted expressions; leading-zero
+                     rejection; binary-input handling
+dialects/    20/20   lax message parsing with dialect context,
+                     structured dialect-record verification, cross-
+                     dialect property checks (all_extend_base,
+                     all_have_resources, all_use_ed25519,
+                     install-count)
+r1-r4/       32/32   R1 no-recursion (direct + indirect), R2
+                     resource bounds, R3 core preservation, R4
+                     signature / canonical-encoding properties
+pipeline/    25/25   template expansion (literal / cond / member /
+                     type?), pattern matching, sequence templates,
+                     integration + edge-cases
+---------
+EVERYTHING  156/156 = 100%
 ```
 
-All 48 message-level test vectors pass against the Lean 4
-reference's JSON oracle.
-
-## What the parser covers
-
-### Sexpr (Layer 1)
-- Symbols, strings (with `\n` `\t` `\r` `\"` `\\` escapes), integers
-  (including negative), booleans `#t`/`#f`, keywords `:name`,
-  recipients `@name`, lists.
-- Whitespace: space, tab, LF, CR.
-
-### Message (Layer 2)
-- **Simple-message**: `(perf [@recipient] content :kw val ...)`
-  with the eight core performatives (tell / ask / reply / error /
-  ok / cancel / hello / bye). Top-level is **strict**: only core
-  performatives; tell/ask require a recipient; content required;
-  dangling keywords rejected.
-- **Dialect-message**: `(lang <dialect> <inner>)`. Inside a lang
-  wrapper, custom performatives are permitted (lax mode).
-- **Meta-message**: `(meta (query ...))` / `(meta (define ...))`
-  with extracted operation, query_type, and dialect_name where
-  present.
-- **Wrapped-message**: `(envelope ...)`, `(signed "<sig>" ...)`,
-  `(with-limits ...)` with per-wrapper field layouts matching the
-  oracle (params / signature / limits).
-
-### Canonical serialisation
-- `to-canonical/1` emits RFC 9804-style bytes with keyword-value
-  pairs within each list sorted alphabetically by keyword name.
-  Positional items preserved in order. Strings escaped with the
-  five standard sequences.
-
-### Strict-rejection rules (match oracle)
-- Unknown (non-core) performative at top level → `unknown-performative`.
-- Empty list `()` → `empty-message`.
-- tell/ask with no recipient → `missing-recipient`.
-- tell/ask with bare-symbol first arg → `missing-recipient`
-  (the oracle calls this `invalid_agent_id`; either error satisfies
-  the compliance test since we only check for any parse failure).
-- Missing content → `missing-content`.
-- Dangling `:keyword` with no value → `keyword-missing-value`.
-- Unterminated string → `unterminated-string`.
-
-## Invocation
+Run all suites:
 
 ```bash
-cd /Users/anuna-02/Code/cbcl-lfe-router
-./scripts/fetch-test-vectors.sh   # once, or whenever upstream changes
-echo '(cbcl-vector-diff:run-all)' | rebar3 lfe repl
+./scripts/fetch-test-vectors.sh          # once per upstream
+echo '(cbcl-vector-diff:run-everything)' | rebar3 lfe repl
 ```
 
-Or per-file:
+Individual suites: `run-all` (messages), `run-sexpr`, `run-dialects`,
+`run-r1r4`, `run-pipeline`.
+
+## Fuzz against the live Lean binary
+
+`scripts/fuzz_against_lean.py` drives three fuzz modes:
+
+```
+grammar  count=200 seed=1   ACCEPT=200   divergences=0  ★
+random   count=50  seed=42  REJECT=50    divergences=0  ★
+mutate   count=200 seed=1   ACCEPT=87    divergences=25
+         (ACCEPT=87, REJECT=113; oracle-vs-binary drift — see below)
+```
+
+Grammar-directed inputs (valid messages) and random noise both agree
+100% between Lean and LFE. Vector mutation surfaces a known
+oracle-vs-binary drift.
+
+### Oracle-vs-binary drift
+
+The live Lean binary is **more permissive** than the JSON oracle on
+one specific pattern:
+
+```
+input:   (ask alice "...")      ← bare "alice", no @-prefix
+lean:    ACCEPT
+oracle:  REJECT (invalid.json msg-inv-005, error_kind=invalid_agent_id)
+LFE:     REJECT (matches oracle)
+```
+
+All 25 mutate-mode divergences are variations on this pattern.
+
+This means the oracle JSON was authored under stricter assumptions
+than the current Lean binary enforces — bare-symbol recipients in
+tell/ask contexts. Choosing between them:
+
+- **Oracle compliance (what we picked):** 156/156 green; rejects
+  `(ask alice ...)` per msg-inv-005.
+- **Live-binary compliance:** would accept bare-symbol recipients,
+  breaks msg-inv-005.
+
+We chose the oracle because it captures the paper-level dialect spec
+and because the oracle is the published, version-controlled
+artifact. When the Lean binary is updated to re-match, the fuzz
+harness will confirm convergence automatically.
+
+## Ongoing regime
+
+The fuzz harness is the stronger ongoing oracle: every grammar
+change runs through it; any new divergence is either a bug to fix or
+a deliberate spec difference to document.
 
 ```bash
-echo '(cbcl-vector-diff:run "vendor/cbcl-rs/test-vectors/messages/simple.json")' \
-  | rebar3 lfe repl
+./scripts/fuzz_against_lean.py --mode grammar --count 1000
+./scripts/fuzz_against_lean.py --mode mutate  --count 1000
+./scripts/fuzz_against_lean.py --mode random  --count 1000
 ```
 
-## What's deliberately outside the current scope
+Each run is reproducible via `--seed N`; failures print the
+reproducer input.
 
-The `vendor/cbcl-rs/test-vectors/` directory has more categories
-beyond `messages/` that are not yet driven by the harness:
+## Implementation modules
 
-- `sexpr/` — low-level RFC 9804 CSEXP (octet-string length-prefixed
-  form). Not used at the router's wire layer; skipping for now.
-- `dialects/` — dialect definition / verification. Needs Layer 3
-  grammar (`extend`, `protocol`, `shape` clauses).
-- `pipeline/` — template-expansion and pattern-matching against a
-  verified pipeline. Needs dialect runtime.
-- `r1-r4/` — R1–R4 safety constraint verification (no-recursion,
-  resource bounds, core preservation, signature check).
+```
+apps/cbcl_router/src/
+├── cbcl-parser.lfe       advanced-form parser + Layer 2 dispatch +
+│                         strict/lax modes + canonical serialiser
+├── cbcl-csexp.lfe        RFC 9804 CSEXP parser + serializer +
+│                         round-trip; octet-string, list, hinted
+└── cbcl-vector-diff.lfe  differential harness, per-suite dispatch,
+                          structural comparators for each oracle
+                          shape
+```
 
-Any of these expands the compliance story; each would be a
-follow-on plan.
+## Next
 
-## Stronger oracle: fuzz against the Lean binary directly
+Not this cycle. If the next focus is wire-level interop with
+cbcl-rs-speaking peers, `cbcl-csexp` is the module that matters;
+the router's current agent framing uses the advanced form which
+`cbcl-parser` handles.
 
-The JSON oracles are a static snapshot. A more rigorous compliance
-regime would:
-
-1. Generate random CBCL bytes (grammar-directed + vector mutation).
-2. For each input, run through both `cbcl-parse` (the Lean binary)
-   and our `cbcl-parser:parse-message`.
-3. Assert structural output equivalence.
-
-This catches oracle staleness + exercises far more of the input
-space than the 48 curated vectors. Planned as a follow-on
-(`plans/parser-fuzz.spl`).
+If the goal shifts to implementing the dialect evaluator on the
+router side (so the fleet can install and dispatch through
+user-defined dialects), the pipeline evaluator in
+`cbcl-vector-diff.lfe` is the starting point — port the relevant
+functions into a proper `cbcl-evaluator.lfe` module with a
+structured interface.
