@@ -135,3 +135,35 @@
 (normally r-propagate-dispatch-roundtrip-from-ingress-post-blocked upstream-blocked-ingress-post upstream-blocked-dispatch-roundtrip)
 (normally r-propagate-receipt-get-from-dispatch-roundtrip-blocked upstream-blocked-dispatch-roundtrip upstream-blocked-receipt-get)
 (normally r-propagate-demo-script-from-receipt-get-blocked upstream-blocked-receipt-get upstream-blocked-demo-script)
+
+(claims agent:claude
+  :at "2026-04-20T01:27:39Z"
+  (given completed-shell-boot))
+
+(claims agent:claude
+  :at "2026-04-20T01:27:39Z"
+  (given claim-v1-healthz)
+  (normally r-cl-state-v1-healthz claim-v1-healthz state-claimed-v1-healthz)
+  (normally r-cl-chain-v1-healthz state-claimed-v1-healthz claimed-healthz)
+)
+
+(claims agent:claude
+  :at "2026-04-20T01:27:39Z"
+  (given completed-healthz))
+
+(claims agent:claude
+  :at "2026-04-20T01:28:08Z"
+  (given claim-v1-ingress-post)
+  (normally r-cl-state-v1-ingress-post claim-v1-ingress-post state-claimed-v1-ingress-post)
+  (normally r-cl-chain-v1-ingress-post state-claimed-v1-ingress-post claimed-ingress-post)
+)
+
+;; Propagation rules: failures in 'ingress-post' block downstream tasks
+(normally r-propagate-dispatch-roundtrip-from-ingress-post-failed failed-ingress-post upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-ingress-post-permanently-failed permanently-failed-ingress-post upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-ingress-post-stale-v1 stale-v1-ingress-post upstream-blocked-dispatch-roundtrip)
+(normally r-propagate-dispatch-roundtrip-from-ingress-post-timeout-v1 timeout-v1-ingress-post upstream-blocked-dispatch-roundtrip)
+
+(claims agent:claude
+  :at "2026-04-20T01:28:35Z"
+  (given completed-ingress-post))
