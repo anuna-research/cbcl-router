@@ -256,3 +256,25 @@
 (normally r-propagate-pipeline-pattern-from-pipeline-expand-permanently-failed permanently-failed-pipeline-expand upstream-blocked-pipeline-pattern)
 (normally r-propagate-pipeline-pattern-from-pipeline-expand-stale-v1 stale-v1-pipeline-expand upstream-blocked-pipeline-pattern)
 (normally r-propagate-pipeline-pattern-from-pipeline-expand-timeout-v1 timeout-v1-pipeline-expand upstream-blocked-pipeline-pattern)
+
+(claims agent:claude
+  :at "2026-04-20T02:58:20Z"
+  (given completed-pipeline-expand))
+
+(claims agent:claude
+  :at "2026-04-20T02:58:20Z"
+  (given claim-v1-pipeline-pattern)
+  (normally r-cl-state-v1-pipeline-pattern claim-v1-pipeline-pattern state-claimed-v1-pipeline-pattern)
+  (normally r-cl-chain-v1-pipeline-pattern state-claimed-v1-pipeline-pattern claimed-pipeline-pattern)
+)
+
+(claims agent:claude
+  :at "2026-04-20T02:58:20Z"
+  (given completed-pipeline-pattern))
+
+(claims agent:claude
+  :at "2026-04-20T02:58:39Z"
+  (given claim-v1-fuzz-against-lean)
+  (normally r-cl-state-v1-fuzz-against-lean claim-v1-fuzz-against-lean state-claimed-v1-fuzz-against-lean)
+  (normally r-cl-chain-v1-fuzz-against-lean state-claimed-v1-fuzz-against-lean claimed-fuzz-against-lean)
+)
