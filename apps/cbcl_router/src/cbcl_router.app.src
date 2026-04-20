@@ -1,0 +1,20 @@
+{application, cbcl_router,
+ [{description, "CBCL routing fabric — LFE port"},
+  {vsn, "0.1.0"},
+  {registered, [cbcl_router_sup]},
+  {mod, {'cbcl-router-app', []}},
+  {applications,
+   [kernel,
+    stdlib,
+    cowboy,
+    jsx,
+    lfe
+   ]},
+  {env, [
+    {http_port, 18080},
+    {shared_secret_keys, []}
+  ]},
+  {modules, []},
+  {licenses, ["Apache-2.0"]},
+  {links, []}
+ ]}.

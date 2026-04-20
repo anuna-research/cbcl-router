@@ -1,0 +1,86 @@
+;;;; Cowboy handler for POST /ingress/v1/messages.
+;;;;
+;;;; Pipeline (mirrors SPEC-001 CON-001):
+;;;;   1. Authenticate — extract Authorization, resolve to Principal.
+;;;;   2. Read body — must be canonical CBCL (Content-Type: application/cbcl).
+;;;;   3. Parse — cbcl-parser:parse-message/1.
+;;;;   4. Validate — check dialect known, shape matches (R5, stubbed).
+;;;;   5. Persist — append to receipt log (cbcl-storage).
+;;;;   6. Dispatch — hand off to cbcl-dispatcher.
+;;;;   7. Respond — 202 with {receipt_id, seq, status, capability}.
+
+(defmodule cbcl-ingress-handler
+  (export
+    (init 2)))
+
+(defun init (req state)
+  (let ((method (cowboy_req:method req)))
+    (case method
+      (#"POST" (handle-post req state))
+      (_       (respond 405 #"method-not-allowed" req state)))))
+
+(defun handle-post (req state)
+  (case (cbcl-auth:authenticate req)
+    ((tuple 'ok principal)
+     (handle-post-authenticated req state principal))
+    ((tuple 'error reason)
+     (respond-problem 401 #"unauthorized" reason req state))))
+
+(defun handle-post-authenticated (req0 state principal)
+  (case (cowboy_req:read_body req0)
+    ((tuple 'ok body req)
+     (case (cbcl-parser:parse-message body)
+       ((tuple 'ok message)
+        (dispatch-or-fail message body principal req state))
+       ((tuple 'error reason)
+        (respond-problem 400 #"malformed-cbcl" reason req state))))))
+
+(defun dispatch-or-fail (message body principal req state)
+  (let* ((idem   (cowboy_req:header #"idempotency-key" req #"undefined"))
+         (result (cbcl-dispatcher:submit message body principal idem)))
+    (case result
+      ((tuple 'ok receipt-id seq capability dispatched-to)
+       (respond-202 receipt-id seq capability dispatched-to req state))
+      ((tuple 'error 'unknown-dialect)
+       (respond-problem 400 #"unknown-dialect" 'unknown-dialect req state))
+      ((tuple 'error 'forbidden)
+       (respond-problem 403 #"forbidden" 'authz-reject req state))
+      ((tuple 'error 'capacity-exceeded)
+       (respond-problem 429 #"capacity-exceeded" 'backpressure req state))
+      ((tuple 'error reason)
+       (respond-problem 500 #"internal" reason req state)))))
+
+;; --------------------------------------------------------------------
+;; response helpers
+;; --------------------------------------------------------------------
+
+(defun respond-202 (receipt-id seq capability dispatched-to req state)
+  (let ((body (jsx:encode (map #"receipt_id"     receipt-id
+                               #"seq"            seq
+                               #"status"         #"pending"
+                               #"capability"     capability
+                               #"dispatched_to"  dispatched-to))))
+    (respond 202 body req state)))
+
+(defun respond-problem (code type-slug reason req state)
+  (let* ((type-uri (iolist_to_binary
+                    (list #"https://cbcl.dev/problems/" type-slug)))
+         (detail   (iolist_to_binary
+                    (io_lib:format "~p" (list reason))))
+         (body     (jsx:encode (map #"type"   type-uri
+                                    #"status" code
+                                    #"detail" detail)))
+         (req1     (cowboy_req:reply
+                    code
+                    (map #"content-type" #"application/problem+json")
+                    body
+                    req)))
+    (tuple 'ok req1 state)))
+
+(defun respond (code body req state)
+  (let ((req1 (cowboy_req:reply
+                code
+                (map #"content-type" #"application/json")
+                body
+                req)))
+    (tuple 'ok req1 state)))

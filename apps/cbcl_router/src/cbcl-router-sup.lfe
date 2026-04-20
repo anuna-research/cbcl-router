@@ -1,0 +1,52 @@
+;;;; Top-level supervisor for cbcl-lfe-router.
+;;;;
+;;;; Strategy: one_for_one — crashes in one worker don't take down
+;;;; the others. This is adequate because the dispatcher, agent
+;;;; registry, and storage each hold independent state.
+;;;;
+;;;; For SPEC-001 REQ-011 supervision policies per capability
+;;;; (fail_stop, redispatch), a per-capability sub-supervisor will
+;;;; live under cbcl-dispatcher. See TODO in that module.
+
+(defmodule cbcl-router-sup
+  (behaviour supervisor)
+  (export
+    (start_link 0)
+    (init 1)))
+
+(defun start_link ()
+  (supervisor:start_link
+    (tuple 'local 'cbcl-router-sup)
+    (MODULE)
+    '()))
+
+(defun init (_args)
+  (let ((sup-flags (map 'strategy 'one_for_one
+                        'intensity 5
+                        'period   10))
+        (children
+          (list
+            ;; Connected-agent registry: ETS-backed, tracks capabilities.
+            (map 'id       'cbcl-agent-registry
+                 'start    (tuple 'cbcl-agent-registry 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-agent-registry))
+
+            ;; Receipt-log storage (ETS stub; Mnesia later).
+            (map 'id       'cbcl-storage
+                 'start    (tuple 'cbcl-storage 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-storage))
+
+            ;; Dispatcher: receives asks, selects an agent, forwards.
+            (map 'id       'cbcl-dispatcher
+                 'start    (tuple 'cbcl-dispatcher 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-dispatcher)))))
+    (tuple 'ok (tuple sup-flags children))))

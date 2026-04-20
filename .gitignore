@@ -1,0 +1,11 @@
+/_build/
+/rebar.lock
+/*.beam
+/erl_crash.dump
+.rebar3/
+.DS_Store
+/logs/
+/_rel/
+/.idea/
+/*.iml
+/deps/
