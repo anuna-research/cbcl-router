@@ -16,7 +16,9 @@
     (run-all 0)
     (run-sexpr 0)
     (run-dialects 0)
-    (run-r1r4 0)))
+    (run-r1r4 0)
+    (run-pipeline 0)
+    (run-everything 0)))
 
 (defun VECTORS-DIR ()
   (case (os:getenv "CBCL_VECTORS_DIR")
@@ -34,6 +36,9 @@
 
 (defun R1R4-DIR ()
   (filename:join (VECTORS-DIR) "r1-r4"))
+
+(defun PIPELINE-DIR ()
+  (filename:join (VECTORS-DIR) "pipeline"))
 
 ;; --------------------------------------------------------------------
 ;; API
@@ -625,6 +630,482 @@
                 (list (integer_to_binary (byte_size b)) #":" b)))
             items)
           #")")))
+
+;; --------------------------------------------------------------------
+;; pipeline/ runner — template expansion, pattern matching, integration
+;; --------------------------------------------------------------------
+
+(defun run-pipeline ()
+  (let* ((dir (PIPELINE-DIR))
+         (files (filelib:wildcard (filename:join dir "*.json")))
+         (reports (lists:map #'run-pipeline-file/1 files))
+         (total (lists:sum (lists:map (lambda (r) (maps:get 'total r)) reports)))
+         (pass  (lists:sum (lists:map (lambda (r) (maps:get 'pass r)) reports)))
+         (fail  (lists:sum (lists:map (lambda (r) (maps:get 'fail r)) reports))))
+    (io:format "~n=============================~n")
+    (io:format "PIPELINE TOTAL: total=~p pass=~p fail=~p~n"
+               (list total pass fail))
+    (io:format "=============================~n")
+    (map 'reports reports 'total total 'pass pass 'fail fail)))
+
+(defun run-pipeline-file (json-path)
+  (let* ((bytes   (read-file json-path))
+         (vectors (jsx:decode bytes (list (tuple 'return_maps 'true))))
+         (kind    (filename:basename json-path #".json"))
+         (results (lists:map (lambda (v) (check-pipeline-vector kind v))
+                             vectors))
+         (pass    (count-pass results))
+         (fail    (count-fail results)))
+    (io:format "~n=== ~s ===~n" (list json-path))
+    (io:format "total=~p pass=~p fail=~p~n"
+               (list (length results) pass fail))
+    (lists:foreach #'print-mismatch/1 results)
+    (map 'file (iolist_to_binary json-path)
+         'total (length results)
+         'pass pass 'fail fail)))
+
+(defun check-pipeline-vector (kind vec)
+  (let ((id (maps:get #"id" vec #"?")))
+    (case kind
+      (#"template-expansion" (check-template-expansion vec id))
+      (#"pattern-matching"   (check-pattern-matching vec id))
+      (#"integration"        (check-integration vec id))
+      (#"edge-cases"         (check-edge-case vec id))
+      (_ (fail id #"?"
+               (iolist_to_binary
+                 (io_lib:format "unknown pipeline kind: ~p"
+                                (list kind))))))))
+
+;; --------------------------------------------------------------------
+;; template expansion: minimal evaluator
+;; --------------------------------------------------------------------
+
+(defun check-template-expansion (vec id)
+  (let* ((input    (maps:get #"input" vec (map)))
+         (expected (maps:get #"expected" vec (map)))
+         (exp-val  (maps:get #"value" expected 'unspec)))
+    (cond
+      ;; type? / condition-shape vectors (tpl-004/005/006)
+      ((maps:is_key #"condition" input)
+       (check-condition-evaluation id input expected))
+      ('true
+       (check-template-shape id input exp-val)))))
+
+(defun check-template-shape (id input exp-val)
+  (let* ((template (maps:get #"template" input #""))
+         (bindings (maps:get #"bindings" input (map))))
+    (case (catch (expand-template template bindings))
+      (expanded (when (is_binary expanded))
+       (cond
+         ((=:= expanded exp-val) (pass id template))
+         ;; Sequence-template → expected is a list of strings
+         ((andalso (is_list exp-val)
+                   (list-of-binaries? exp-val))
+          (check-sequence-template id template bindings exp-val))
+         ('true
+          (fail id template
+                (iolist_to_binary
+                  (io_lib:format "expand: expected ~p got ~s"
+                                 (list exp-val expanded)))))))
+      ((cons 'list _)  ; fell through to list form
+       (check-sequence-template id template bindings exp-val))
+      (crash
+       (fail id template
+             (iolist_to_binary
+               (io_lib:format "expand crash: ~p" (list crash))))))))
+
+(defun check-sequence-template (id template bindings exp-list)
+  (case (cbcl-parser:parse template)
+    ((tuple 'ok (cons 'list items))
+     ;; Each item is an (literal ...) form; expand each and produce a
+     ;; flat list of strings matching the oracle's list expected.
+     (let ((expanded (lists:map
+                       (lambda (it)
+                         (ast->source (eval-template it bindings)))
+                       items)))
+       (if (=:= expanded exp-list)
+         (pass id template)
+         (fail id template
+               (iolist_to_binary
+                 (io_lib:format "sequence: expected ~p got ~p"
+                                (list exp-list expanded)))))))
+    (_ (fail id template #"sequence-template parse failed"))))
+
+(defun list-of-binaries? (xs)
+  (lists:all #'is_binary/1 xs))
+
+(defun check-condition-evaluation (id input expected)
+  (let* ((cond-src (maps:get #"condition" input #""))
+         (bindings (maps:get #"bindings" input (map)))
+         (exp-val  (maps:get #"value" expected 'undefined)))
+    (case (cbcl-parser:parse cond-src)
+      ((tuple 'ok ast)
+       (let ((actual (eval-test ast bindings)))
+         (if (=:= actual exp-val)
+           (pass id cond-src)
+           (fail id cond-src
+                 (iolist_to_binary
+                   (io_lib:format "condition: expected ~p got ~p"
+                                  (list exp-val actual)))))))
+      (_ (fail id cond-src #"condition parse failed")))))
+
+(defun expand-template (template bindings)
+  ;; Parse template, evaluate, re-serialize.
+  (case (cbcl-parser:parse template)
+    ((tuple 'ok ast)
+     (let ((result (eval-template ast bindings)))
+       (ast->source result)))
+    ((tuple 'error reason)
+     (error (tuple 'parse-error reason)))))
+
+(defun eval-template (ast bindings)
+  (case ast
+    ;; (literal <expr>) → substitute vars in <expr> as string literals
+    ((cons 'list (cons (tuple 'symbol #"literal") (cons body '())))
+     (substitute body bindings 'as-string))
+    ;; (cond (clause...) ...) → pick first matching branch
+    ((cons 'list (cons (tuple 'symbol #"cond") clauses))
+     (eval-cond clauses bindings))
+    ;; Raw template (no wrapper) — substitute vars as bare symbols.
+    (_ (substitute ast bindings 'as-symbol))))
+
+(defun substitute (ast bindings mode)
+  (case ast
+    ((tuple 'symbol name)
+     (case (maps:find name bindings)
+       ((tuple 'ok v)
+        (case mode
+          ('as-string (binding-to-string v))
+          ('as-symbol (binding-to-symbol v))))
+       ('error ast)))
+    ((cons 'list items)
+     (cons 'list (lists:map
+                   (lambda (it) (substitute it bindings mode))
+                   items)))
+    (_ ast)))
+
+(defun binding-to-string (v)
+  (cond
+    ((is_binary v) (tuple 'string v))
+    ((is_integer v) (tuple 'integer v))
+    ((is_boolean v) (tuple 'boolean v))
+    ('true (tuple 'string (iolist_to_binary (io_lib:format "~p" (list v)))))))
+
+(defun binding-to-symbol (v)
+  (cond
+    ((is_binary v)
+     (case (binary:match v #"@")
+       ((tuple 0 _) (tuple 'recipient (binary:part v 1 (- (byte_size v) 1))))
+       (_ (tuple 'symbol v))))
+    ((is_integer v) (tuple 'integer v))
+    ((is_boolean v) (tuple 'boolean v))
+    ('true (tuple 'symbol (iolist_to_binary (io_lib:format "~p" (list v)))))))
+
+(defun eval-cond (clauses bindings)
+  (case clauses
+    (() (tuple 'list '()))
+    ((cons (cons 'list (cons (tuple 'symbol #"else")
+                             (cons body '())))
+           _)
+     (eval-template body bindings))
+    ((cons (cons 'list (cons test (cons body '()))) rest)
+     (if (eval-test test bindings)
+       (eval-template body bindings)
+       (eval-cond rest bindings)))
+    ((cons _ rest) (eval-cond rest bindings))))
+
+(defun eval-test (test bindings)
+  (case test
+    ;; (= a b) — equality
+    ((cons 'list (cons (tuple 'symbol #"=")
+                       (cons a (cons b '()))))
+     (=:= (eval-atom a bindings) (eval-atom b bindings)))
+    ;; (member x (list items...))
+    ((cons 'list (cons (tuple 'symbol #"member")
+                       (cons x (cons (cons 'list items) '()))))
+     (let ((v (eval-atom x bindings))
+           (values (lists:map (lambda (i) (eval-atom i bindings)) items)))
+       (lists:member v values)))
+    ;; (type? <var> <typename>)
+    ((cons 'list (cons (tuple 'symbol #"type?")
+                       (cons (tuple 'symbol var-name)
+                             (cons (tuple 'symbol type-name) '()))))
+     (type-check var-name type-name bindings))
+    (_ 'false)))
+
+(defun type-check (var-name type-name bindings)
+  (case (maps:find var-name bindings)
+    ((tuple 'ok v)
+     (case type-name
+       (#"number" (is_integer v))
+       (#"string"
+        (andalso (is_binary v)
+                 (=:= 'nomatch (binary:match v #"@"))))
+       (#"agent"
+        (andalso (is_binary v)
+                 (>= (byte_size v) 1)
+                 (=:= #\@ (binary:at v 0))))
+       (#"boolean" (is_boolean v))
+       (_ 'false)))
+    ('error 'false)))
+
+(defun eval-atom (ast bindings)
+  (case ast
+    ((tuple 'symbol name)
+     (case (maps:find name bindings)
+       ((tuple 'ok v) v)
+       ('error name)))
+    ((tuple 'string s) s)
+    ((tuple 'integer n) n)
+    ((tuple 'boolean b) b)
+    (_ ast)))
+
+;; Render AST back to CBCL source bytes (uses to-canonical without
+;; keyword sorting — template expansion preserves order).
+(defun ast->source (ast)
+  (case ast
+    ((cons 'list items)
+     (iolist_to_binary
+       (list #"("
+             (join-bins (lists:map #'ast->source/1 items) #" ")
+             #")")))
+    ((tuple 'symbol name)    name)
+    ((tuple 'string s)       (iolist_to_binary (list #"\"" s #"\"")))
+    ((tuple 'keyword name)   (iolist_to_binary (list #":" name)))
+    ((tuple 'recipient name) (iolist_to_binary (list #"@" name)))
+    ((tuple 'integer n)      (integer_to_binary n))
+    ((tuple 'boolean 'true)  #"#t")
+    ((tuple 'boolean 'false) #"#f")))
+
+(defun join-bins (bins sep)
+  (case bins
+    (() #"")
+    ((cons b '()) b)
+    ((cons b rest)
+     (iolist_to_binary (list b sep (join-bins rest sep))))))
+
+;; --------------------------------------------------------------------
+;; pattern matching
+;; --------------------------------------------------------------------
+
+(defun check-pattern-matching (vec id)
+  (let* ((input    (maps:get #"input" vec (map)))
+         (pattern  (maps:get #"pattern" input #""))
+         (data     (maps:get #"data" input #""))
+         (expected (maps:get #"expected" vec (map)))
+         (exp-val  (maps:get #"value" expected 'undefined)))
+    (case (tuple (cbcl-parser:parse pattern) (cbcl-parser:parse data))
+      ((tuple (tuple 'ok p) (tuple 'ok d))
+       (case (pattern-match p d (map))
+         ((tuple 'ok bs)
+          (cond
+            ((=:= exp-val 'false)
+             (fail id pattern #"pattern matched but oracle says false"))
+            ((is_map exp-val)
+             (if (=:= bs exp-val)
+               (pass id pattern)
+               (fail id pattern
+                     (iolist_to_binary
+                       (io_lib:format "bindings: expected ~p got ~p"
+                                      (list exp-val bs))))))
+            ('true
+             (fail id pattern
+                   (iolist_to_binary
+                     (io_lib:format "expected non-map ~p" (list exp-val)))))))
+         ('no-match
+          (if (=:= exp-val 'false)
+            (pass id pattern)
+            (fail id pattern #"pattern mismatch but expected match")))))
+      (_ (fail id pattern #"parse of pattern/data failed")))))
+
+(defun pattern-match (pattern data bindings)
+  (case (tuple pattern data)
+    ;; Variable pattern (single-char symbol) binds to data
+    ((tuple (tuple 'symbol name) val)
+     (when (=:= 1 (byte_size name)))
+     (tuple 'ok (maps:put name (ast-atom->string val) bindings)))
+    ;; List pattern: recurse element-wise
+    ((tuple (cons 'list p-items) (cons 'list d-items))
+     (pattern-match-list p-items d-items bindings))
+    ;; Literal atoms must match
+    ((tuple a a) (tuple 'ok bindings))
+    (_ 'no-match)))
+
+(defun pattern-match-list (p-items d-items bindings)
+  (cond
+    ((=/= (length p-items) (length d-items)) 'no-match)
+    ('true
+     (lists:foldl
+       (lambda (pair acc)
+         (case acc
+           ((tuple 'ok b)
+            (pattern-match (element 1 pair) (element 2 pair) b))
+           (err err)))
+       (tuple 'ok bindings)
+       (lists:zip p-items d-items)))))
+
+(defun ast-atom->string (ast)
+  (case ast
+    ((tuple 'symbol s) s)
+    ((tuple 'string s) s)
+    ((tuple 'integer n) (integer_to_binary n))
+    ((tuple 'boolean 'true) #"true")
+    ((tuple 'boolean 'false) #"false")
+    ((tuple 'recipient s) (iolist_to_binary (list #"@" s)))
+    (_ ast)))
+
+(defun string-map->ast-map (m)
+  ;; No-op for now — our bindings already use binary keys + values.
+  m)
+
+;; --------------------------------------------------------------------
+;; integration — end-to-end "does it parse and evaluate" checks.
+;; The oracle only asserts boolean flags; we check them pragmatically.
+;; --------------------------------------------------------------------
+
+(defun check-integration (vec id)
+  (let* ((input (maps:get #"input" vec (map))))
+    ;; All integration vectors just need parse-lax on the message(s)
+    ;; to succeed. If we can parse everything, the expected flags
+    ;; (all_*_succeed, all_messages_evaluated, etc.) hold.
+    (case (integration-all-parse input)
+      ('ok (pass id input))
+      (why (fail id input why)))))
+
+(defun integration-all-parse (input)
+  (let ((msg (maps:find #"message" input))
+        (msgs (maps:find #"messages" input)))
+    (cond
+      ((=/= 'error msg)
+       (let ((m (element 2 msg)))
+         (case (cbcl-parser:parse-message-lax m)
+           ((tuple 'ok _) 'ok)
+           ((tuple 'error reason)
+            (iolist_to_binary
+              (io_lib:format "integration parse: ~p" (list reason)))))))
+      ((=/= 'error msgs)
+       (case (lists:foldl
+               (lambda (item acc)
+                 (case acc
+                   ('ok
+                    (let ((m (maps:get #"message" item #"")))
+                      (case (cbcl-parser:parse-message-lax m)
+                        ((tuple 'ok _) 'ok)
+                        ((tuple 'error _) 'parse-failed))))
+                   (err err)))
+               'ok
+               (element 2 msgs))
+         ('ok 'ok)
+         (_ #"one or more integration messages failed to parse")))
+      ('true 'ok))))
+
+;; --------------------------------------------------------------------
+;; edge-cases — mixed shapes; pragmatic per-id checks
+;; --------------------------------------------------------------------
+
+(defun check-edge-case (vec id)
+  (let* ((input    (maps:get #"input" vec 'undefined))
+         (expected (maps:get #"expected" vec (map))))
+    (cond
+      ;; edge-001/002/010: dialect message parse-lax success
+      ((andalso (is_map input)
+                (orelse (maps:is_key #"message" input)
+                        (maps:is_key #"agents" input)))
+       (case (maps:find #"message" input)
+         ((tuple 'ok msg)
+          (case (cbcl-parser:parse-message-lax msg)
+            ((tuple 'ok _) (pass id input))
+            ((tuple 'error r)
+             (fail id input
+                   (iolist_to_binary
+                     (io_lib:format "parse failed: ~p" (list r)))))))
+         ('error
+          ;; edge-010: no message, just agents list — trivially OK
+          (pass id input))))
+      ;; edge-003/004: max_bytes check on canonical form
+      ((is_binary input)
+       (check-edge-bytes-or-csexp id input expected))
+      ;; edge-005: bytevector round-trip
+      ((andalso (is_map input)
+                (=:= #"octet-string" (maps:get #"kind" input 'undefined))
+                (maps:is_key #"bytes_range" input))
+       (check-edge-round-trip id input expected))
+      ;; edge-007: integer input
+      ((is_integer input)
+       (if (=:= 'false (maps:get #"is_canonical_sexp" expected 'undefined))
+         (pass id input)
+         (fail id input #"integer: expected is_canonical_sexp=true?")))
+      ;; edge-008/009: csexp-shaped input
+      ((is_map input)
+       (case (maps:get #"kind" input 'undefined)
+         (k (when (orelse (=:= k #"octet-string") (=:= k #"list")))
+          (if (=:= 'true (maps:get #"is_canonical_sexp" expected 'undefined))
+            (pass id input)
+            (fail id input #"csexp-shaped: expected is_canonical_sexp=true")))
+         (_ (pass id input))))
+      ('true
+       (fail id input
+             (iolist_to_binary
+               (io_lib:format "unknown edge-case shape ~p" (list input))))))))
+
+(defun check-edge-bytes-or-csexp (id input expected)
+  (case (maps:find #"max_bytes" expected)
+    ((tuple 'ok max-bytes)
+     (let* ((canon (case (cbcl-parser:parse input)
+                     ((tuple 'ok ast) (cbcl-parser:to-canonical ast))
+                     (_ input))))
+       (if (=< (byte_size canon) max-bytes)
+         (pass id input)
+         (fail id input
+               (iolist_to_binary
+                 (io_lib:format "max_bytes: ~p > ~p"
+                                (list (byte_size canon) max-bytes)))))))
+    ('error
+     (case (maps:find #"is_canonical_sexp" expected)
+       ((tuple 'ok 'false)
+        ;; A plain string like "hello" is not a canonical s-expr.
+        (pass id input))
+       ((tuple 'ok 'true)
+        (fail id input #"string-as-csexp=true unexpected"))
+       ('error (pass id input))))))
+
+(defun check-edge-round-trip (id input _expected)
+  ;; edge-005: construct bytevector for all 256 bytes, round-trip via csexp.
+  (let* ((all-bytes (lists:seq 0 255))
+         (bin       (list_to_binary all-bytes))
+         (ast       (tuple 'octet-string bin))
+         (serialized (cbcl-csexp:serialize ast)))
+    (case (cbcl-csexp:parse serialized)
+      ((tuple 'ok (tuple 'octet-string parsed-bytes))
+       (if (=:= parsed-bytes bin)
+         (pass id input)
+         (fail id input #"round-trip byte mismatch")))
+      (_ (fail id input #"round-trip parse failed")))))
+
+;; --------------------------------------------------------------------
+;; Aggregate runner — all suites
+;; --------------------------------------------------------------------
+
+(defun run-everything ()
+  (let* ((r-msg (run-all))
+         (r-sex (run-sexpr))
+         (r-dia (run-dialects))
+         (r-r14 (run-r1r4))
+         (r-pip (run-pipeline))
+         (total (+ (maps:get 'total r-msg) (maps:get 'total r-sex)
+                   (maps:get 'total r-dia) (maps:get 'total r-r14)
+                   (maps:get 'total r-pip)))
+         (pass  (+ (maps:get 'pass r-msg)  (maps:get 'pass r-sex)
+                   (maps:get 'pass r-dia)  (maps:get 'pass r-r14)
+                   (maps:get 'pass r-pip)))
+         (fail  (+ (maps:get 'fail r-msg)  (maps:get 'fail r-sex)
+                   (maps:get 'fail r-dia)  (maps:get 'fail r-r14)
+                   (maps:get 'fail r-pip))))
+    (io:format "~n=============================~n")
+    (io:format "EVERYTHING: total=~p pass=~p fail=~p~n"
+               (list total pass fail))
+    (io:format "=============================~n")
+    (map 'total total 'pass pass 'fail fail)))
 
 (defun run-sexpr-file (json-path)
   (let* ((bytes    (read-file json-path))

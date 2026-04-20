@@ -227,3 +227,32 @@
   (normally r-cl-state-v1-r4-signatures claim-v1-r4-signatures state-claimed-v1-r4-signatures)
   (normally r-cl-chain-v1-r4-signatures state-claimed-v1-r4-signatures claimed-r4-signatures)
 )
+
+(claims agent:claude
+  :at "2026-04-20T02:52:08Z"
+  (given completed-r1-no-recursion))
+
+(claims agent:claude
+  :at "2026-04-20T02:52:08Z"
+  (given completed-r2-resource))
+
+(claims agent:claude
+  :at "2026-04-20T02:52:08Z"
+  (given completed-r3-core-preserved))
+
+(claims agent:claude
+  :at "2026-04-20T02:52:08Z"
+  (given completed-r4-signatures))
+
+(claims agent:claude
+  :at "2026-04-20T02:52:08Z"
+  (given claim-v1-pipeline-expand)
+  (normally r-cl-state-v1-pipeline-expand claim-v1-pipeline-expand state-claimed-v1-pipeline-expand)
+  (normally r-cl-chain-v1-pipeline-expand state-claimed-v1-pipeline-expand claimed-pipeline-expand)
+)
+
+;; Propagation rules: failures in 'pipeline-expand' block downstream tasks
+(normally r-propagate-pipeline-pattern-from-pipeline-expand-failed failed-pipeline-expand upstream-blocked-pipeline-pattern)
+(normally r-propagate-pipeline-pattern-from-pipeline-expand-permanently-failed permanently-failed-pipeline-expand upstream-blocked-pipeline-pattern)
+(normally r-propagate-pipeline-pattern-from-pipeline-expand-stale-v1 stale-v1-pipeline-expand upstream-blocked-pipeline-pattern)
+(normally r-propagate-pipeline-pattern-from-pipeline-expand-timeout-v1 timeout-v1-pipeline-expand upstream-blocked-pipeline-pattern)
