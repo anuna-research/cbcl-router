@@ -177,3 +177,53 @@
 (normally r-propagate-fuzz-against-lean-from-r1-no-recursion-blocked upstream-blocked-r1-no-recursion upstream-blocked-fuzz-against-lean)
 (normally r-propagate-fuzz-against-lean-from-r2-resource-blocked upstream-blocked-r2-resource upstream-blocked-fuzz-against-lean)
 (normally r-propagate-fuzz-against-lean-from-r3-core-preserved-blocked upstream-blocked-r3-core-preserved upstream-blocked-fuzz-against-lean)
+
+(claims agent:claude
+  :at "2026-04-20T02:47:56Z"
+  (given completed-dialects-grammar))
+
+(claims agent:claude
+  :at "2026-04-20T02:48:38Z"
+  (given claim-v1-r1-no-recursion)
+  (normally r-cl-state-v1-r1-no-recursion claim-v1-r1-no-recursion state-claimed-v1-r1-no-recursion)
+  (normally r-cl-chain-v1-r1-no-recursion state-claimed-v1-r1-no-recursion claimed-r1-no-recursion)
+)
+
+;; Propagation rules: failures in 'r1-no-recursion' block downstream tasks
+(normally r-propagate-fuzz-against-lean-from-r1-no-recursion-failed failed-r1-no-recursion upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r1-no-recursion-permanently-failed permanently-failed-r1-no-recursion upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r1-no-recursion-stale-v1 stale-v1-r1-no-recursion upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r1-no-recursion-timeout-v1 timeout-v1-r1-no-recursion upstream-blocked-fuzz-against-lean)
+
+(claims agent:claude
+  :at "2026-04-20T02:48:38Z"
+  (given claim-v1-r2-resource)
+  (normally r-cl-state-v1-r2-resource claim-v1-r2-resource state-claimed-v1-r2-resource)
+  (normally r-cl-chain-v1-r2-resource state-claimed-v1-r2-resource claimed-r2-resource)
+)
+
+;; Propagation rules: failures in 'r2-resource' block downstream tasks
+(normally r-propagate-fuzz-against-lean-from-r2-resource-failed failed-r2-resource upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r2-resource-permanently-failed permanently-failed-r2-resource upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r2-resource-stale-v1 stale-v1-r2-resource upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r2-resource-timeout-v1 timeout-v1-r2-resource upstream-blocked-fuzz-against-lean)
+
+(claims agent:claude
+  :at "2026-04-20T02:48:38Z"
+  (given claim-v1-r3-core-preserved)
+  (normally r-cl-state-v1-r3-core-preserved claim-v1-r3-core-preserved state-claimed-v1-r3-core-preserved)
+  (normally r-cl-chain-v1-r3-core-preserved state-claimed-v1-r3-core-preserved claimed-r3-core-preserved)
+)
+
+;; Propagation rules: failures in 'r3-core-preserved' block downstream tasks
+(normally r-propagate-fuzz-against-lean-from-r3-core-preserved-failed failed-r3-core-preserved upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r3-core-preserved-permanently-failed permanently-failed-r3-core-preserved upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r3-core-preserved-stale-v1 stale-v1-r3-core-preserved upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-r3-core-preserved-timeout-v1 timeout-v1-r3-core-preserved upstream-blocked-fuzz-against-lean)
+
+(claims agent:claude
+  :at "2026-04-20T02:48:38Z"
+  (given claim-v1-r4-signatures)
+  (normally r-cl-state-v1-r4-signatures claim-v1-r4-signatures state-claimed-v1-r4-signatures)
+  (normally r-cl-chain-v1-r4-signatures state-claimed-v1-r4-signatures claimed-r4-signatures)
+)
