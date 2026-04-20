@@ -1,0 +1,117 @@
+; =============================================================================
+; cbcl-lfe-router — full compliance with the Lean 4 reference
+;
+; Goal: all 48 messages/*.json vectors pass. This is what "interop with
+; the Rust/Lean parser" means operationally — same bytes in, same parsed
+; structure out, same bytes back.
+;
+; Scope split: harness refinements, missing grammar features, tightened
+; rejection rules, canonical serialisation.
+; =============================================================================
+
+(meta plan
+  (id "cbcl-lfe-router-parser-compliance")
+  (title "CBCL parser compliance with Lean 4 reference")
+  (status "active")
+  (created "2026-04-20")
+  (description "Drive messages/*.json from 16/48 → 48/48 by fixing harness gaps, implementing meta+wrapped grammar, tightening rejection rules, and adding canonical serialisation."))
+
+; --- AGENTS ---
+(given agent-claude-available)
+
+; --- TASKS ---
+(given task-harness-dispatch)
+(given task-parser-wrapped)
+(given task-parser-meta)
+(given task-parser-strict)
+(given task-serializer-canonical)
+(given task-all-green)
+
+; --- TASK METADATA ---
+(meta task-harness-dispatch
+  (description "Rework cbcl-vector-diff to branch on the expected shape: sexpr-level (value is a bare string/number/etc.) → parse/1; message-level (value is a message object) → parse-message/1; canonical-serialisation (value is a string starting with '(') → parse+re-serialize+compare; wrapped and meta dispatch stay as they are once those are implemented. Also teach diff-content to recursively compare nested list contents against their JSON-array expected shape.")
+  (acceptance "strings.json moves to 14/14; canonicalization.json becomes testable (will still need serializer); simple.json reaches 11/11."))
+
+(meta task-parser-wrapped
+  (description "Implement wrapped-message parsing per EBNF: (envelope|signed|with-limits <wrapper-param>* <inner-message>). All parameters before the final list element are wrapper-params; the final list element is the inner message, parsed recursively. Returns #{kind: wrapped-message, wrapper: env|sig|wl, params: Map, inner: Message}.")
+  (acceptance "wrapped.json reaches 6/6."))
+
+(meta task-parser-meta
+  (description "Implement meta-message parsing per EBNF: (meta <operation>) where operation is (query <expr>) | (define <dialect-def>) | expression. For query: extract query-type (first symbol in inner list) and args. For define: extract dialect-name and recurse into dialect-clause grammar. Returns #{kind: meta-message, operation: query|define|other, ...fields}.")
+  (acceptance "meta.json reaches 5/5."))
+
+(meta task-parser-strict
+  (description "Tighten rejection to match oracle: (1) top-level performative must be core (tell/ask/reply/error/ok/cancel/hello/bye) — custom-performative only valid inside (lang ...); (2) tell/ask/reply require a recipient; (3) recipient must start with @ (bare symbol is invalid-agent-id); (4) dangling keyword :foo with no value is an error (keyword-missing-value).")
+  (acceptance "invalid.json reaches 7/7."))
+
+(meta task-serializer-canonical
+  (description "Implement cbcl-parser:to-canonical/1 that serialises an AST back to RFC 9804 canonical bytes. Canonical rules for this pass: keyword parameters within each simple-message sorted alphabetically by keyword name; strings use \\n, \\t, \\r, \\\", \\\\ escapes; atoms/symbols unquoted; integers in decimal; booleans as #t/#f; lists space-separated inside parens.")
+  (acceptance "canonicalization.json reaches 3/3."))
+
+(meta task-all-green
+  (description "Run (cbcl-vector-diff:run-all) and confirm 48/48 pass. Update docs/PARSER-STATUS.md.")
+  (acceptance "GRAND TOTAL: total=48 pass=48 fail=0. PARSER-STATUS.md reflects compliance."))
+
+; --- DEPENDENCIES ---
+(given no-deps-harness-dispatch)
+
+; --- READINESS RULES ---
+; Harness dispatch is foundational — must come first so we can detect regressions
+(normally r-ready-harness-dispatch
+  (and task-harness-dispatch no-deps-harness-dispatch)
+  ready-harness-dispatch)
+
+; The four grammar-implementation tasks can run in parallel once harness is done
+(normally r-ready-parser-wrapped     completed-harness-dispatch ready-parser-wrapped)
+(normally r-ready-parser-meta        completed-harness-dispatch ready-parser-meta)
+(normally r-ready-parser-strict      completed-harness-dispatch ready-parser-strict)
+(normally r-ready-serializer-canonical completed-harness-dispatch ready-serializer-canonical)
+
+; all-green requires all four grammar tasks
+(normally r-ready-all-green
+  (and completed-parser-wrapped completed-parser-meta
+       completed-parser-strict completed-serializer-canonical)
+  ready-all-green)
+
+; --- ASSIGNMENT RULES ---
+(normally r-assign-harness-dispatch      (and ready-harness-dispatch      agent-claude-available) assign-to-harness-dispatch-claude)
+(normally r-assign-parser-wrapped        (and ready-parser-wrapped        agent-claude-available) assign-to-parser-wrapped-claude)
+(normally r-assign-parser-meta           (and ready-parser-meta           agent-claude-available) assign-to-parser-meta-claude)
+(normally r-assign-parser-strict         (and ready-parser-strict         agent-claude-available) assign-to-parser-strict-claude)
+(normally r-assign-serializer-canonical  (and ready-serializer-canonical  agent-claude-available) assign-to-serializer-canonical-claude)
+(normally r-assign-all-green             (and ready-all-green             agent-claude-available) assign-to-all-green-claude)
+
+(claims agent:claude
+  :at "2026-04-20T01:58:02Z"
+  (given claim-v1-harness-dispatch)
+  (normally r-cl-state-v1-harness-dispatch claim-v1-harness-dispatch state-claimed-v1-harness-dispatch)
+  (normally r-cl-chain-v1-harness-dispatch state-claimed-v1-harness-dispatch claimed-harness-dispatch)
+)
+
+;; Propagation rules: failures in 'harness-dispatch' block downstream tasks
+(normally r-propagate-parser-meta-from-harness-dispatch-failed failed-harness-dispatch upstream-blocked-parser-meta)
+(normally r-propagate-parser-meta-from-harness-dispatch-permanently-failed permanently-failed-harness-dispatch upstream-blocked-parser-meta)
+(normally r-propagate-parser-meta-from-harness-dispatch-stale-v1 stale-v1-harness-dispatch upstream-blocked-parser-meta)
+(normally r-propagate-parser-meta-from-harness-dispatch-timeout-v1 timeout-v1-harness-dispatch upstream-blocked-parser-meta)
+(normally r-propagate-parser-meta-from-harness-dispatch-blocked upstream-blocked-harness-dispatch upstream-blocked-parser-meta)
+(normally r-propagate-parser-strict-from-harness-dispatch-failed failed-harness-dispatch upstream-blocked-parser-strict)
+(normally r-propagate-parser-strict-from-harness-dispatch-permanently-failed permanently-failed-harness-dispatch upstream-blocked-parser-strict)
+(normally r-propagate-parser-strict-from-harness-dispatch-stale-v1 stale-v1-harness-dispatch upstream-blocked-parser-strict)
+(normally r-propagate-parser-strict-from-harness-dispatch-timeout-v1 timeout-v1-harness-dispatch upstream-blocked-parser-strict)
+(normally r-propagate-parser-strict-from-harness-dispatch-blocked upstream-blocked-harness-dispatch upstream-blocked-parser-strict)
+(normally r-propagate-parser-wrapped-from-harness-dispatch-failed failed-harness-dispatch upstream-blocked-parser-wrapped)
+(normally r-propagate-parser-wrapped-from-harness-dispatch-permanently-failed permanently-failed-harness-dispatch upstream-blocked-parser-wrapped)
+(normally r-propagate-parser-wrapped-from-harness-dispatch-stale-v1 stale-v1-harness-dispatch upstream-blocked-parser-wrapped)
+(normally r-propagate-parser-wrapped-from-harness-dispatch-timeout-v1 timeout-v1-harness-dispatch upstream-blocked-parser-wrapped)
+(normally r-propagate-parser-wrapped-from-harness-dispatch-blocked upstream-blocked-harness-dispatch upstream-blocked-parser-wrapped)
+(normally r-propagate-serializer-canonical-from-harness-dispatch-failed failed-harness-dispatch upstream-blocked-serializer-canonical)
+(normally r-propagate-serializer-canonical-from-harness-dispatch-permanently-failed permanently-failed-harness-dispatch upstream-blocked-serializer-canonical)
+(normally r-propagate-serializer-canonical-from-harness-dispatch-stale-v1 stale-v1-harness-dispatch upstream-blocked-serializer-canonical)
+(normally r-propagate-serializer-canonical-from-harness-dispatch-timeout-v1 timeout-v1-harness-dispatch upstream-blocked-serializer-canonical)
+(normally r-propagate-serializer-canonical-from-harness-dispatch-blocked upstream-blocked-harness-dispatch upstream-blocked-serializer-canonical)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-all-green-from-parser-meta-blocked upstream-blocked-parser-meta upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-strict-blocked upstream-blocked-parser-strict upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-wrapped-blocked upstream-blocked-parser-wrapped upstream-blocked-all-green)
+(normally r-propagate-all-green-from-serializer-canonical-blocked upstream-blocked-serializer-canonical upstream-blocked-all-green)
