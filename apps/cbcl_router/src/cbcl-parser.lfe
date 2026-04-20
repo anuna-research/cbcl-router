@@ -118,10 +118,98 @@
                         'dialect dialect
                         'message msg)))
        (err err)))
+    ;; Wrapped-message: (envelope|signed|with-limits <params...> <inner>)
+    ((cons 'list (cons (tuple 'symbol wrapper) rest))
+     (when (orelse (=:= wrapper #"envelope")
+                   (=:= wrapper #"signed")
+                   (=:= wrapper #"with-limits")))
+     (ast->wrapped-message wrapper rest))
+    ;; Meta-message: (meta <operation>)
+    ((cons 'list (cons (tuple 'symbol #"meta")
+                       (cons op '())))
+     (ast->meta-message op))
     ((cons 'list _)
      (ast->simple-message ast))
     (_
      (tuple 'error 'not-a-message))))
+
+(defun ast->wrapped-message (wrapper rest)
+  (case wrapper
+    (#"signed"      (ast->wrapped-signed rest))
+    (#"envelope"    (ast->wrapped-paramed #"envelope"    'params rest))
+    (#"with-limits" (ast->wrapped-paramed #"with-limits" 'limits rest))
+    (_ (tuple 'error 'unknown-wrapper))))
+
+(defun ast->wrapped-signed (rest)
+  ;; (signed "<signature>" <inner>)
+  (case rest
+    ((cons (tuple 'string sig) (cons inner-ast '()))
+     (case (ast->message inner-ast)
+       ((tuple 'ok inner)
+        (tuple 'ok (map 'kind      'wrapped-message
+                        'wrapper   #"signed"
+                        'signature sig
+                        'inner     inner)))
+       (err err)))
+    (_ (tuple 'error 'signed-malformed))))
+
+(defun ast->wrapped-paramed (wrapper storage-key rest)
+  ;; Everything but the last list element is wrapper-params;
+  ;; the last element is the inner message. Params stored under
+  ;; storage-key ('params | 'limits) so diff against the oracle's
+  ;; per-wrapper field naming works.
+  (case rest
+    (()
+     (tuple 'error 'wrapped-missing-inner))
+    (items
+     (let* ((n          (length items))
+            (param-asts (lists:sublist items (- n 1)))
+            (inner-ast  (lists:last items))
+            (params     (params->map param-asts (map))))
+       (case (ast->message inner-ast)
+         ((tuple 'ok inner)
+          (tuple 'ok (maps:put storage-key params
+                               (map 'kind    'wrapped-message
+                                    'wrapper wrapper
+                                    'inner   inner))))
+         (err err))))))
+
+(defun ast->meta-message (op)
+  (case op
+    ((cons 'list (cons (tuple 'symbol #"query") (cons inner '())))
+     (ast->meta-query inner))
+    ((cons 'list (cons (tuple 'symbol #"define") rest))
+     (ast->meta-define rest))
+    ;; Bare expression form — keep as-is for forward compat.
+    (_
+     (tuple 'ok (map 'kind      'meta-message
+                     'operation #"other"
+                     'expr      op)))))
+
+(defun ast->meta-query (inner)
+  ;; (meta (query (speak? <dialect-name>))) → speak? with dialect-name
+  (case inner
+    ((cons 'list (cons (tuple 'symbol qtype)
+                       (cons (tuple 'symbol name) '())))
+     (tuple 'ok (map 'kind         'meta-message
+                     'operation    #"query"
+                     'query_type   qtype
+                     'dialect_name name)))
+    (_
+     (tuple 'ok (map 'kind      'meta-message
+                     'operation #"query"
+                     'expr      inner)))))
+
+(defun ast->meta-define (rest)
+  ;; (meta (define <dialect-name> :kw val ...)) — simplified; only
+  ;; capture the dialect-name for the current compliance suite.
+  (case rest
+    ((cons (tuple 'symbol name) _tail)
+     (tuple 'ok (map 'kind         'meta-message
+                     'operation    #"define"
+                     'dialect_name name)))
+    (_
+     (tuple 'error 'meta-define-malformed))))
 
 (defun ast->simple-message (ast)
   (case ast

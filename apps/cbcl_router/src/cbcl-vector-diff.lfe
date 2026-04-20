@@ -295,16 +295,33 @@
                      (maps:get #"parameters" expected 'unspec))))))
 
 (defun diff-wrapped (parsed expected)
-  (lists:filter #'is_binary/1
-    (list
-      (diff-equal #"kind" (maps:get 'kind parsed 'undefined) 'wrapped-message)
-      (diff-equal #"wrapper"
-                  (maps:get 'wrapper parsed 'undefined)
-                  (maps:get #"wrapper" expected #"?"))
-      (diff-wrapper-params parsed
-                           (maps:get #"params" expected (map)))
-      (diff-wrapper-inner  parsed
-                           (maps:get #"inner" expected (map))))))
+  (let ((wrapper (maps:get 'wrapper parsed 'undefined)))
+    (lists:filter #'is_binary/1
+      (list
+        (diff-equal #"kind" (maps:get 'kind parsed 'undefined) 'wrapped-message)
+        (diff-equal #"wrapper"
+                    wrapper
+                    (maps:get #"wrapper" expected #"?"))
+        (diff-wrapper-fields wrapper parsed expected)
+        (diff-wrapper-inner  parsed
+                             (maps:get #"inner" expected (map)))))))
+
+(defun diff-wrapper-fields (wrapper parsed expected)
+  ;; envelope    → compare params map under "params"
+  ;; with-limits → compare params map under "limits"
+  ;; signed      → compare signature string
+  (case wrapper
+    (#"envelope"
+     (diff-params-submap (maps:get 'params parsed (map))
+                         (maps:get #"params" expected (map))))
+    (#"with-limits"
+     (diff-params-submap (maps:get 'limits parsed (map))
+                         (maps:get #"limits" expected (map))))
+    (#"signed"
+     (diff-equal #"signature"
+                 (maps:get 'signature parsed 'undefined)
+                 (maps:get #"signature" expected 'undefined)))
+    (_ 'skip)))
 
 (defun diff-meta (parsed expected)
   (lists:filter #'is_binary/1
@@ -406,6 +423,13 @@
        (iolist_to_binary
          (io_lib:format "content symbol: expected ~p got ~p"
                         (list e s)))))
+    ;; Recipient content ↔ JSON string prefixed with @
+    ((tuple (tuple 'recipient name) e) (when (is_binary e))
+     (if (=:= e (iolist_to_binary (list #"@" name)))
+       'skip
+       (iolist_to_binary
+         (io_lib:format "content recipient: expected ~p got @~s"
+                        (list e name)))))
     ;; Integer ↔ integer
     ((tuple (tuple 'integer n) e) (when (is_integer e))
      (if (=:= n e)

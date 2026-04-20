@@ -115,3 +115,20 @@
 (normally r-propagate-all-green-from-parser-strict-blocked upstream-blocked-parser-strict upstream-blocked-all-green)
 (normally r-propagate-all-green-from-parser-wrapped-blocked upstream-blocked-parser-wrapped upstream-blocked-all-green)
 (normally r-propagate-all-green-from-serializer-canonical-blocked upstream-blocked-serializer-canonical upstream-blocked-all-green)
+
+(claims agent:claude
+  :at "2026-04-20T02:09:51Z"
+  (given completed-harness-dispatch))
+
+(claims agent:claude
+  :at "2026-04-20T02:11:11Z"
+  (given claim-v1-parser-wrapped)
+  (normally r-cl-state-v1-parser-wrapped claim-v1-parser-wrapped state-claimed-v1-parser-wrapped)
+  (normally r-cl-chain-v1-parser-wrapped state-claimed-v1-parser-wrapped claimed-parser-wrapped)
+)
+
+;; Propagation rules: failures in 'parser-wrapped' block downstream tasks
+(normally r-propagate-all-green-from-parser-wrapped-failed failed-parser-wrapped upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-wrapped-permanently-failed permanently-failed-parser-wrapped upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-wrapped-stale-v1 stale-v1-parser-wrapped upstream-blocked-all-green)
+(normally r-propagate-all-green-from-parser-wrapped-timeout-v1 timeout-v1-parser-wrapped upstream-blocked-all-green)
