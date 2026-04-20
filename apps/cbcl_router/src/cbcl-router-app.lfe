@@ -22,6 +22,8 @@
                                      'cbcl-ingress-handler '())
                               (tuple "/agent/v1"
                                      'cbcl-agent-ws '())
+                              (tuple "/receipts/:receipt_id"
+                                     'cbcl-receipt-handler '())
                               (tuple "/healthz"
                                      'cbcl-health-handler '(healthz))
                               (tuple "/readyz"

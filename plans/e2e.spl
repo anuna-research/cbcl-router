@@ -180,3 +180,37 @@
 (normally r-propagate-dispatch-roundtrip-from-echo-agent-permanently-failed permanently-failed-echo-agent upstream-blocked-dispatch-roundtrip)
 (normally r-propagate-dispatch-roundtrip-from-echo-agent-stale-v1 stale-v1-echo-agent upstream-blocked-dispatch-roundtrip)
 (normally r-propagate-dispatch-roundtrip-from-echo-agent-timeout-v1 timeout-v1-echo-agent upstream-blocked-dispatch-roundtrip)
+
+(claims agent:claude
+  :at "2026-04-20T01:39:07Z"
+  (given completed-echo-agent))
+
+(claims agent:claude
+  :at "2026-04-20T01:39:07Z"
+  (given claim-v1-dispatch-roundtrip)
+  (normally r-cl-state-v1-dispatch-roundtrip claim-v1-dispatch-roundtrip state-claimed-v1-dispatch-roundtrip)
+  (normally r-cl-chain-v1-dispatch-roundtrip state-claimed-v1-dispatch-roundtrip claimed-dispatch-roundtrip)
+)
+
+;; Propagation rules: failures in 'dispatch-roundtrip' block downstream tasks
+(normally r-propagate-receipt-get-from-dispatch-roundtrip-failed failed-dispatch-roundtrip upstream-blocked-receipt-get)
+(normally r-propagate-receipt-get-from-dispatch-roundtrip-permanently-failed permanently-failed-dispatch-roundtrip upstream-blocked-receipt-get)
+(normally r-propagate-receipt-get-from-dispatch-roundtrip-stale-v1 stale-v1-dispatch-roundtrip upstream-blocked-receipt-get)
+(normally r-propagate-receipt-get-from-dispatch-roundtrip-timeout-v1 timeout-v1-dispatch-roundtrip upstream-blocked-receipt-get)
+
+(claims agent:claude
+  :at "2026-04-20T01:39:07Z"
+  (given completed-dispatch-roundtrip))
+
+(claims agent:claude
+  :at "2026-04-20T01:39:16Z"
+  (given claim-v1-receipt-get)
+  (normally r-cl-state-v1-receipt-get claim-v1-receipt-get state-claimed-v1-receipt-get)
+  (normally r-cl-chain-v1-receipt-get state-claimed-v1-receipt-get claimed-receipt-get)
+)
+
+;; Propagation rules: failures in 'receipt-get' block downstream tasks
+(normally r-propagate-demo-script-from-receipt-get-failed failed-receipt-get upstream-blocked-demo-script)
+(normally r-propagate-demo-script-from-receipt-get-permanently-failed permanently-failed-receipt-get upstream-blocked-demo-script)
+(normally r-propagate-demo-script-from-receipt-get-stale-v1 stale-v1-receipt-get upstream-blocked-demo-script)
+(normally r-propagate-demo-script-from-receipt-get-timeout-v1 timeout-v1-receipt-get upstream-blocked-demo-script)

@@ -83,7 +83,7 @@
      (let ((err-bytes (format-error #"malformed-cbcl")))
        (tuple (list (tuple 'binary err-bytes)) state)))))
 
-(defun handle-message (message _bytes state)
+(defun handle-message (message bytes state)
   ;; For `(lang X (perf @router "verb" :kw val ...))` the dialect-
   ;; message is unwrapped into message; its :message holds the
   ;; simple-message. When the frame is `(lang ..)` we descend.
@@ -94,11 +94,11 @@
         (#"tell"
          (case content
            ((tuple 'string #"hello")     (handle-hello inner state))
-           ((tuple 'string #"progress")  (handle-tell inner state))
+           ((tuple 'string #"progress")  (handle-tell inner bytes state))
            ((tuple 'string #"heartbeat") (tuple 'ok state))
            (_                             (tuple 'ok state))))
-        (#"reply"  (handle-terminal 'reply inner state))
-        (#"error"  (handle-terminal 'error inner state))
+        (#"reply"  (handle-terminal 'reply inner bytes state))
+        (#"error"  (handle-terminal 'error inner bytes state))
         (_         (tuple 'ok state))))))
 
 (defun handle-hello (message state)
@@ -123,14 +123,14 @@
   (((cons 'list items)) (lists:map #'unwrap-string/1 items))
   ((other) other))
 
-(defun handle-tell (message state)
+(defun handle-tell (message bytes state)
   ;; Progress tell — persist and fan out to subscribers (stubbed).
-  (cbcl-storage:append-tell message)
+  (cbcl-storage:append-tell message bytes)
   (tuple 'ok state))
 
-(defun handle-terminal (kind message state)
+(defun handle-terminal (kind message bytes state)
   ;; Agent has completed (or errored out on) a dispatched ask.
-  (cbcl-storage:append-terminal kind message)
+  (cbcl-storage:append-terminal kind message bytes)
   (cbcl-dispatcher:ack-terminal (maps:get 'agent-id state 'undefined) message)
   (tuple 'ok state))
 

@@ -13,8 +13,8 @@
   (export
     (start_link 0)
     (append-ask 5)
-    (append-tell 1)
-    (append-terminal 2)
+    (append-tell 2)
+    (append-terminal 3)
     (get-receipt 1))
   (export
     (init 1)
@@ -37,17 +37,15 @@
   (gen_server:cast 'cbcl-storage
     (tuple 'append receipt-id seq 'ask message bytes principal)))
 
-(defun append-tell (message)
-  (let ((receipt-id (extract-receipt-id message))
-        (seq        'auto))
+(defun append-tell (message bytes)
+  (let ((receipt-id (extract-receipt-id message)))
     (gen_server:cast 'cbcl-storage
-      (tuple 'append receipt-id seq 'tell message (maps:get 'raw-bytes message #"") 'undefined))))
+      (tuple 'append receipt-id 'auto 'tell message bytes 'undefined))))
 
-(defun append-terminal (kind message)
-  (let ((receipt-id (extract-receipt-id message))
-        (seq        'auto))
+(defun append-terminal (kind message bytes)
+  (let ((receipt-id (extract-receipt-id message)))
     (gen_server:cast 'cbcl-storage
-      (tuple 'append receipt-id seq kind message (maps:get 'raw-bytes message #"") 'undefined))))
+      (tuple 'append receipt-id 'auto kind message bytes 'undefined))))
 
 (defun get-receipt (receipt-id)
   (gen_server:call 'cbcl-storage (tuple 'get receipt-id)))
