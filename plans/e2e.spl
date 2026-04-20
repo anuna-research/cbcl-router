@@ -225,3 +225,7 @@
   (normally r-cl-state-v1-demo-script claim-v1-demo-script state-claimed-v1-demo-script)
   (normally r-cl-chain-v1-demo-script state-claimed-v1-demo-script claimed-demo-script)
 )
+
+(claims agent:claude
+  :at "2026-04-20T01:43:26Z"
+  (given completed-demo-script))

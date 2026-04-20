@@ -1,0 +1,83 @@
+; =============================================================================
+; cbcl-lfe-router — parser correctness against the Lean 4 reference
+;
+; Drive the LFE parser through the cbcl-rs test-vector corpus and diff
+; its output against the JSON oracles (which were derived from the
+; machine-checked Lean binary). For each mismatch: either fix the LFE
+; parser or document why the divergence is acceptable for the
+; skeleton scope.
+; =============================================================================
+
+(meta plan
+  (id "cbcl-lfe-router-parser-correctness")
+  (title "Parser correctness against Lean 4 reference")
+  (status "active")
+  (created "2026-04-20")
+  (description "Differential testing of cbcl-parser.lfe against cbcl-rs/test-vectors/messages/*.json (the JSON oracles are derived from the Lean-verified cbcl-parse binary)."))
+
+; --- AGENTS ---
+(given agent-claude-available)
+
+; --- TASKS ---
+(given task-diff-harness)
+(given task-run-simple)
+(given task-fix-simple)
+(given task-run-rest)
+(given task-summary)
+
+; --- TASK METADATA ---
+(meta task-diff-harness
+  (description "Build scripts/diff_parser.py — for each JSON test vector, invoke a tiny LFE wrapper that parses the input with cbcl-parser, then compare against the vector's expected output. Reports PASS/FAIL/MISMATCH per vector; prints structural divergences.")
+  (acceptance "scripts/diff_parser.py simple.json runs, returns 0 on a purely-passing file, prints clear diagnostic on mismatches."))
+
+(meta task-run-simple
+  (description "Run the harness against messages/simple.json (11 basic happy-path message vectors). Record pass/fail count.")
+  (acceptance "Command runs; result documented in commit message."))
+
+(meta task-fix-simple
+  (description "For each mismatch found in run-simple, classify: (a) LFE parser bug — fix it; (b) structural shape mismatch between our AST and the oracle — document and decide; (c) out-of-scope feature — note as deferred. Bug fixes land in cbcl-parser.lfe with corresponding entries in cbcl-parser-tests.lfe.")
+  (acceptance "After fixes + re-run, either simple.json is 100% green or each remaining divergence has an ADR-style note in the commit body."))
+
+(meta task-run-rest
+  (description "Run the harness against the remaining message vectors (lang, strings, meta, wrapped, canonicalization, invalid). Report totals.")
+  (acceptance "All 48 message vectors exercised; totals printed; any remaining divergences documented."))
+
+(meta task-summary
+  (description "Commit a PARSER-STATUS.md alongside the router's existing docs summarising: vectors run, pass rate, known divergences, next steps (sexpr/ and dialects/ and r1-r4/ left for a later plan).")
+  (acceptance "PARSER-STATUS.md committed; final hence plan status reflects complete set."))
+
+; --- DEPENDENCIES ---
+(given no-deps-diff-harness)
+
+; --- READINESS RULES ---
+(normally r-ready-diff-harness (and task-diff-harness no-deps-diff-harness) ready-diff-harness)
+(normally r-ready-run-simple   completed-diff-harness                      ready-run-simple)
+(normally r-ready-fix-simple   completed-run-simple                        ready-fix-simple)
+(normally r-ready-run-rest     completed-fix-simple                        ready-run-rest)
+(normally r-ready-summary      completed-run-rest                          ready-summary)
+
+; --- ASSIGNMENT RULES ---
+(normally r-assign-diff-harness (and ready-diff-harness agent-claude-available) assign-to-diff-harness-claude)
+(normally r-assign-run-simple   (and ready-run-simple   agent-claude-available) assign-to-run-simple-claude)
+(normally r-assign-fix-simple   (and ready-fix-simple   agent-claude-available) assign-to-fix-simple-claude)
+(normally r-assign-run-rest     (and ready-run-rest     agent-claude-available) assign-to-run-rest-claude)
+(normally r-assign-summary      (and ready-summary      agent-claude-available) assign-to-summary-claude)
+
+(claims agent:claude
+  :at "2026-04-20T01:46:05Z"
+  (given claim-v1-diff-harness)
+  (normally r-cl-state-v1-diff-harness claim-v1-diff-harness state-claimed-v1-diff-harness)
+  (normally r-cl-chain-v1-diff-harness state-claimed-v1-diff-harness claimed-diff-harness)
+)
+
+;; Propagation rules: failures in 'diff-harness' block downstream tasks
+(normally r-propagate-run-simple-from-diff-harness-failed failed-diff-harness upstream-blocked-run-simple)
+(normally r-propagate-run-simple-from-diff-harness-permanently-failed permanently-failed-diff-harness upstream-blocked-run-simple)
+(normally r-propagate-run-simple-from-diff-harness-stale-v1 stale-v1-diff-harness upstream-blocked-run-simple)
+(normally r-propagate-run-simple-from-diff-harness-timeout-v1 timeout-v1-diff-harness upstream-blocked-run-simple)
+(normally r-propagate-run-simple-from-diff-harness-blocked upstream-blocked-diff-harness upstream-blocked-run-simple)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-fix-simple-from-run-simple-blocked upstream-blocked-run-simple upstream-blocked-fix-simple)
+(normally r-propagate-run-rest-from-fix-simple-blocked upstream-blocked-fix-simple upstream-blocked-run-rest)
+(normally r-propagate-summary-from-run-rest-blocked upstream-blocked-run-rest upstream-blocked-summary)
