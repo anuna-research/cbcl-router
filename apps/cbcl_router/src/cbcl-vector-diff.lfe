@@ -13,16 +13,19 @@
 (defmodule cbcl-vector-diff
   (export
     (run 1)
-    (run-all 0)))
+    (run-all 0)
+    (run-sexpr 0)))
+
+(defun VECTORS-DIR ()
+  (case (os:getenv "CBCL_VECTORS_DIR")
+    ('false "vendor/cbcl-rs/test-vectors")
+    (path   path)))
 
 (defun MESSAGES-DIR ()
-  ;; Vectors are fetched from codeberg.org/anuna/cbcl-rs into
-  ;; vendor/cbcl-rs/ via scripts/fetch-test-vectors.sh. Overridable
-  ;; at runtime via CBCL_VECTORS_DIR. Defaults assume `rebar3 shell`
-  ;; is launched from the repo root (rebar3's normal behaviour).
-  (case (os:getenv "CBCL_VECTORS_DIR")
-    ('false "vendor/cbcl-rs/test-vectors/messages")
-    (path   path)))
+  (filename:join (VECTORS-DIR) "messages"))
+
+(defun SEXPR-DIR ()
+  (filename:join (VECTORS-DIR) "sexpr"))
 
 ;; --------------------------------------------------------------------
 ;; API
@@ -58,6 +61,265 @@
                (list total pass fail))
     (io:format "=============================~n")
     (map 'reports reports 'total total 'pass pass 'fail fail)))
+
+;; --------------------------------------------------------------------
+;; CSEXP (sexpr/) runner — uses cbcl-csexp, not cbcl-parser
+;; --------------------------------------------------------------------
+
+(defun run-sexpr ()
+  (let* ((dir (SEXPR-DIR))
+         (files (filelib:wildcard (filename:join dir "*.json")))
+         (reports (lists:map #'run-sexpr-file/1 files))
+         (total (lists:sum (lists:map (lambda (r) (maps:get 'total r)) reports)))
+         (pass  (lists:sum (lists:map (lambda (r) (maps:get 'pass r)) reports)))
+         (fail  (lists:sum (lists:map (lambda (r) (maps:get 'fail r)) reports))))
+    (io:format "~n=============================~n")
+    (io:format "SEXPR TOTAL: total=~p pass=~p fail=~p~n"
+               (list total pass fail))
+    (io:format "=============================~n")
+    (map 'reports reports 'total total 'pass pass 'fail fail)))
+
+(defun run-sexpr-file (json-path)
+  (let* ((bytes    (read-file json-path))
+         (vectors  (jsx:decode bytes (list (tuple 'return_maps 'true))))
+         (kind     (filename:basename json-path #".json"))
+         (results  (lists:map (lambda (v) (check-sexpr-vector kind v))
+                              vectors))
+         (pass     (count-pass results))
+         (fail     (count-fail results)))
+    (io:format "~n=== ~s ===~n" (list json-path))
+    (io:format "total=~p pass=~p fail=~p~n"
+               (list (length results) pass fail))
+    (lists:foreach #'print-mismatch/1 results)
+    (map 'file (iolist_to_binary json-path)
+         'total (length results)
+         'pass pass
+         'fail fail)))
+
+(defun check-sexpr-vector (kind vec)
+  (let ((id (maps:get #"id" vec #"?")))
+    (case kind
+      (#"parse"       (check-csexp-parse vec id))
+      (#"serialize"   (check-csexp-serialize vec id))
+      (#"round-trip"  (check-csexp-round-trip vec id))
+      (#"errors"      (check-csexp-error vec id))
+      (_ (fail id (maps:get #"input" vec #"")
+               (iolist_to_binary
+                 (io_lib:format "unknown sexpr kind: ~p" (list kind))))))))
+
+(defun check-csexp-parse (vec id)
+  (let* ((input    (sexpr-input-bytes vec))
+         (expected (maps:get #"expected" vec (map)))
+         (exp-val  (maps:get #"value" expected (map))))
+    (case (catch (cbcl-csexp:parse input))
+      ((tuple 'ok ast)
+       (case (compare-csexp-ast ast exp-val)
+         ('skip (pass id input))
+         (why   (fail id input why))))
+      ((tuple 'error reason)
+       (fail id input (iolist_to_binary
+                        (io_lib:format "csexp parse error: ~p"
+                                       (list reason)))))
+      (crash
+       (fail id input (iolist_to_binary
+                        (io_lib:format "csexp parse crash: ~p"
+                                       (list crash))))))))
+
+(defun sexpr-input-bytes (vec)
+  ;; Some vectors provide binary input as input_bytes (JSON array of
+  ;; byte values) because the content can't be a valid UTF-8 string.
+  (case (maps:find #"input" vec)
+    ((tuple 'ok s) (when (is_binary s)) s)
+    (_
+     (case (maps:find #"input_bytes" vec)
+       ((tuple 'ok list-of-ints)
+        (list_to_binary list-of-ints))
+       (_ #"")))))
+
+(defun check-csexp-serialize (vec id)
+  (let* ((input    (maps:get #"input" vec (map)))
+         (expected (maps:get #"expected" vec (map)))
+         (exp-val  (maps:get #"value" expected #"")))
+    (case (catch (json-to-csexp-ast input))
+      ((tuple 'ok ast)
+       (let ((actual (catch (cbcl-csexp:serialize ast))))
+         (cond
+           ((=:= actual exp-val) (pass id input))
+           ('true
+            (fail id input
+                  (iolist_to_binary
+                    (io_lib:format "serialize: expected ~s got ~p"
+                                   (list exp-val actual))))))))
+      ((tuple 'error reason)
+       (fail id input (iolist_to_binary
+                        (io_lib:format "json→ast failed: ~p"
+                                       (list reason)))))
+      (crash
+       (fail id input (iolist_to_binary
+                        (io_lib:format "serialize crash: ~p"
+                                       (list crash))))))))
+
+(defun check-csexp-round-trip (vec id)
+  (let* ((input    (sexpr-input-bytes vec))
+         (expected (maps:get #"expected" vec (map)))
+         (exp-val  (maps:get #"value" expected input)))
+    (case (catch (cbcl-csexp:round-trip input))
+      (actual (when (is_binary actual))
+       (if (=:= actual exp-val)
+         (pass id input)
+         (fail id input
+               (iolist_to_binary
+                 (io_lib:format "round-trip: expected ~s got ~s"
+                                (list exp-val actual))))))
+      (crash
+       (fail id input (iolist_to_binary
+                        (io_lib:format "round-trip crash: ~p"
+                                       (list crash))))))))
+
+(defun check-csexp-error (vec id)
+  (let ((input (sexpr-input-bytes vec)))
+    (case (catch (cbcl-csexp:parse input))
+      ((tuple 'error _) (pass id input))
+      ((tuple 'ok _)
+       (fail id input #"csexp parser accepted; expected error"))
+      (_ (pass id input)))))
+
+;; JSON → CSEXP AST. Accepts multiple shapes the oracle uses:
+;;   {kind: "octet-string", bytes: [...]}      → {octet-string, Bin}
+;;   {kind: "octet-string", text: "..."}       → {octet-string, Bin}
+;;   {kind: "list",         elements: [...]}   → {list, [asts]}
+;;   {kind: "hinted",       hint/hint_text,
+;;                          value/value_text}  → {hinted, HintBin, ValueAst}
+;;   {kind: "hinted",       hint: null, ...}   → collapses to octet-string
+(defun json-to-csexp-ast (j)
+  (case j
+    (m (when (is_map m))
+     (case (maps:get #"kind" m 'undefined)
+       (#"octet-string"
+        (tuple 'ok (tuple 'octet-string (octet-bytes m))))
+       (#"list"
+        (case (map-foldr-json (maps:get #"elements" m '()))
+          ((tuple 'ok items) (tuple 'ok (tuple 'list items)))
+          (err err)))
+       (#"hinted"
+        (case (maps:get #"hint" m 'undefined)
+          ('null
+           ;; Null hint → emit just the value as an octet-string.
+           (tuple 'ok
+                  (tuple 'octet-string
+                         (octet-bytes-from-val m))))
+          (_
+           (tuple 'ok
+                  (tuple 'hinted
+                         (hint-bytes m)
+                         (tuple 'octet-string
+                                (octet-bytes-from-val m)))))))
+       (other (tuple 'error (tuple 'unknown-csexp-kind other)))))
+    (_ (tuple 'error 'not-a-map))))
+
+(defun map-foldr-json (elements)
+  (lists:foldr
+    (lambda (el acc)
+      (case acc
+        ((tuple 'ok items)
+         (case (json-to-csexp-ast el)
+           ((tuple 'ok ast) (tuple 'ok (cons ast items)))
+           (err err)))
+        (err err)))
+    (tuple 'ok '())
+    elements))
+
+(defun octet-bytes (m)
+  ;; Prefer `bytes` (array) over `text` (string).
+  (case (maps:find #"bytes" m)
+    ((tuple 'ok list-of-ints) (list_to_binary list-of-ints))
+    ('error
+     (case (maps:find #"text" m)
+       ((tuple 'ok s) (when (is_binary s)) s)
+       (_ #"")))))
+
+(defun octet-bytes-from-val (m)
+  (case (maps:find #"value_text" m)
+    ((tuple 'ok s) (when (is_binary s)) s)
+    ('error
+     (case (maps:find #"value" m)
+       ((tuple 'ok inner)
+        (octet-bytes inner))
+       (_ #"")))))
+
+(defun hint-bytes (m)
+  (case (maps:find #"hint_text" m)
+    ((tuple 'ok s) (when (is_binary s)) s)
+    ('error
+     (case (maps:find #"hint" m)
+       ((tuple 'ok inner) (when (is_map inner))
+        (octet-bytes inner))
+       ((tuple 'ok list-of-ints) (when (is_list list-of-ints))
+        (list_to_binary list-of-ints))
+       (_ #"")))))
+
+(defun compare-csexp-ast (actual expected)
+  (case (tuple actual expected)
+    ((tuple (tuple 'octet-string bytes) m) (when (is_map m))
+     (if (andalso (=:= #"octet-string" (maps:get #"kind" m 'undefined))
+                  (=:= (binary_to_list bytes)
+                       (maps:get #"bytes" m '())))
+       'skip
+       (iolist_to_binary
+         (io_lib:format "octet-string: expected ~p got ~p"
+                        (list m (binary_to_list bytes))))))
+    ((tuple (tuple 'list items) m) (when (is_map m))
+     (if (=:= #"list" (maps:get #"kind" m 'undefined))
+       (compare-csexp-list items (maps:get #"elements" m '()))
+       (iolist_to_binary
+         (io_lib:format "expected list but kind=~p"
+                        (list (maps:get #"kind" m 'undefined))))))
+    ((tuple (tuple 'hinted hint value) m) (when (is_map m))
+     (cond
+       ((=/= #"hinted" (maps:get #"kind" m 'undefined))
+        (iolist_to_binary
+          (io_lib:format "expected hinted but kind=~p"
+                         (list (maps:get #"kind" m 'undefined)))))
+       ((=/= (binary_to_list hint) (maps:get #"hint" m '()))
+        (iolist_to_binary
+          (io_lib:format "hinted hint: expected ~p got ~p"
+                         (list (maps:get #"hint" m '())
+                               (binary_to_list hint)))))
+       ('true
+        ;; Compare inner value: oracle stores the inner bytes under
+        ;; `value` when it's an octet-string.
+        (case value
+          ((tuple 'octet-string vbytes)
+           (if (=:= (binary_to_list vbytes)
+                    (maps:get #"value" m '()))
+             'skip
+             (iolist_to_binary
+               (io_lib:format "hinted value: expected ~p got ~p"
+                              (list (maps:get #"value" m '())
+                                    (binary_to_list vbytes))))))
+          (_ (iolist_to_binary
+               (io_lib:format "hinted inner not octet-string: ~p"
+                              (list value))))))))
+    (_ (iolist_to_binary
+         (io_lib:format "csexp structure mismatch: actual=~p expected=~p"
+                        (list actual expected))))))
+
+(defun compare-csexp-list (items expected-list)
+  (cond
+    ((=/= (length items) (length expected-list))
+     (iolist_to_binary
+       (io_lib:format "list length: expected ~p got ~p"
+                      (list (length expected-list) (length items)))))
+    ('true
+     (let ((diffs (lists:filter #'is_binary/1
+                    (lists:zipwith #'compare-csexp-ast/2
+                                   items expected-list))))
+       (case diffs
+         (() 'skip)
+         (_  (iolist_to_binary
+               (string:join
+                 (lists:map #'binary_to_list/1 diffs)
+                 "; "))))))))
 
 ;; --------------------------------------------------------------------
 ;; per-vector dispatch

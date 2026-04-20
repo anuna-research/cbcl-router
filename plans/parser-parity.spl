@@ -1,0 +1,130 @@
+; =============================================================================
+; cbcl-lfe-router — full parser parity with cbcl-rs
+;
+; Extends the 48/48 messages compliance (parser-compliance plan) to cover
+; every vector category the Lean-verified reference exposes. Work is in
+; place — the existing hand-rolled cbcl-parser gains Layer 3 (dialect
+; grammar) and R1–R4 safety checks; a new cbcl-csexp module handles the
+; RFC 9804 length-prefixed byte form; pipeline semantics (template
+; expansion + pattern matching) implement the minimal evaluator the
+; reference tests exercise.
+;
+; Acceptance: 156/156 vectors green. Fuzz-against-Lean on top as the
+; ongoing compliance regime.
+; =============================================================================
+
+(meta plan
+  (id "cbcl-lfe-router-parser-parity")
+  (title "Full parser parity with cbcl-rs across all vector categories")
+  (status "active")
+  (created "2026-04-20")
+  (description "Drive 48/48 → 156/156 across sexpr + dialects + r1-r4 + pipeline categories, then add fuzz-against-Lean-binary as a stronger ongoing oracle."))
+
+; --- AGENTS ---
+(given agent-claude-available)
+
+; --- TASKS ---
+(given task-sexpr-csexp)
+(given task-dialects-grammar)
+(given task-r1-no-recursion)
+(given task-r2-resource)
+(given task-r3-core-preserved)
+(given task-pipeline-expand)
+(given task-pipeline-pattern)
+(given task-r4-signatures)
+(given task-fuzz-against-lean)
+
+; --- TASK METADATA ---
+(meta task-sexpr-csexp
+  (description "Implement RFC 9804 length-prefixed (CSEXP) form parsing and serialization in a new cbcl-csexp.lfe module. Handles octet-string literals '3:abc', lists '(3:foo 2:ab)', round-trip identity, and malformed-input rejection. Extend cbcl-vector-diff to route sexpr/*.json through this parser.")
+  (acceptance "sexpr/parse.json, sexpr/serialize.json, sexpr/round-trip.json, sexpr/errors.json all green (31 vectors)."))
+
+(meta task-dialects-grammar
+  (description "Extend cbcl-parser to parse Layer 3 dialect-definition grammar: (define <name> (<parents>) <author> <clause>*) with clauses extend / resource-requirements / examples / signature / hash / protocol (SPEC-002) / shape (SPEC-002). Return a structured map. Extend cbcl-vector-diff to handle dialects/*.json expected shapes.")
+  (acceptance "dialects/definitions.json, dialects/messages.json, dialects/verification.json all green (20 vectors)."))
+
+(meta task-r1-no-recursion
+  (description "Implement R1 verification: a parsed dialect definition must not contain recursive template references (an (extend foo ...) whose body ultimately re-invokes foo). Reject with structured blame. Harness compares decision + violation location.")
+  (acceptance "r1-r4/r1-no-recursion.json green (10 vectors, 6 success + 4 error)."))
+
+(meta task-r2-resource
+  (description "Implement R2: enforce (:resource-requirements (max-depth N) (max-expansion-size N) (verification-time N)) declared bounds on dialect definitions. Reject dialects exceeding any bound; reject messages exceeding dialect's declared limits at parse time.")
+  (acceptance "r1-r4/r2-resource-bounds.json green (8 vectors, 4 success + 4 error)."))
+
+(meta task-r3-core-preserved
+  (description "Implement R3: an (extend ...) clause may not name a core performative (tell/ask/reply/error/ok/cancel/hello/bye). Reject dialects that attempt to shadow a core word. Verify core performatives remain resolvable to their built-in meaning regardless of installed dialects.")
+  (acceptance "r1-r4/r3-core-preservation.json green (10 vectors)."))
+
+(meta task-pipeline-expand
+  (description "Implement minimal template expansion: for an (extend foo (param1 param2) <body>) clause invoked as (foo arg1 arg2), substitute parameters in the body expression. Evaluator is purely syntactic — no effects, no side-channels. Respects R1/R2 bounds as it expands.")
+  (acceptance "pipeline/template-expansion.json green (8 vectors)."))
+
+(meta task-pipeline-pattern
+  (description "Implement pattern matching: an (extend foo (<pattern>) <body>) with destructuring patterns binds parts of the message to names. Handles keyword destructure, list destructure, optional parameters.")
+  (acceptance "pipeline/pattern-matching.json green (2 vectors)."))
+
+(meta task-r4-signatures
+  (description "Implement R4: Ed25519 signature verification for dialect definitions. Dialects can carry a (:signature <ed25519-sig>) clause; signature is over the canonical-form bytes of the dialect minus the signature clause itself. Uses OTP crypto module.")
+  (acceptance "r1-r4/r4-signatures.json green (4 vectors)."))
+
+(meta task-fuzz-against-lean
+  (description "Build scripts/fuzz_against_lean.py: grammar-directed generator (walks the EBNF to produce valid inputs), vector-mutation mode (perturbs existing vectors), random-bytes mode (exercises error paths). For each input, invokes both vendor/cbcl-rs/lean-cbcl/.lake/build/bin/cbcl-parse AND cbcl-parser via one-shot erl eval. Normalizes outputs and diffs structurally. Reports any divergence with reproducer input. Intended for continuous verification, not a single run.")
+  (acceptance "Harness runs 10K random + 10K mutated + 10K malformed inputs against both parsers, reports zero structural divergences (or any divergence is triaged to a deliberate decision in the code)."))
+
+; --- DEPENDENCIES ---
+(given no-deps-sexpr-csexp)
+
+; --- READINESS RULES ---
+; sexpr-csexp is foundational for wire-level byte identity
+(normally r-ready-sexpr-csexp
+  (and task-sexpr-csexp no-deps-sexpr-csexp)
+  ready-sexpr-csexp)
+
+; dialects-grammar is independent of sexpr-csexp; needs existing parser
+(normally r-ready-dialects-grammar
+  task-dialects-grammar
+  ready-dialects-grammar)
+
+; R1/R2/R3 are safety checks on parsed dialects — need dialects-grammar
+(normally r-ready-r1-no-recursion completed-dialects-grammar ready-r1-no-recursion)
+(normally r-ready-r2-resource     completed-dialects-grammar ready-r2-resource)
+(normally r-ready-r3-core-preserved completed-dialects-grammar ready-r3-core-preserved)
+
+; Pipeline needs dialect parsing (extend clauses) to be meaningful
+(normally r-ready-pipeline-expand  completed-dialects-grammar ready-pipeline-expand)
+(normally r-ready-pipeline-pattern completed-pipeline-expand  ready-pipeline-pattern)
+
+; R4 needs dialects (signature clause) + canonical serializer (already done)
+(normally r-ready-r4-signatures    completed-dialects-grammar ready-r4-signatures)
+
+; Fuzz is the capstone — exercises everything
+(normally r-ready-fuzz-against-lean
+  (and completed-sexpr-csexp completed-dialects-grammar
+       completed-r1-no-recursion completed-r2-resource
+       completed-r3-core-preserved)
+  ready-fuzz-against-lean)
+
+; --- ASSIGNMENT RULES ---
+(normally r-assign-sexpr-csexp         (and ready-sexpr-csexp         agent-claude-available) assign-to-sexpr-csexp-claude)
+(normally r-assign-dialects-grammar    (and ready-dialects-grammar    agent-claude-available) assign-to-dialects-grammar-claude)
+(normally r-assign-r1-no-recursion     (and ready-r1-no-recursion     agent-claude-available) assign-to-r1-no-recursion-claude)
+(normally r-assign-r2-resource         (and ready-r2-resource         agent-claude-available) assign-to-r2-resource-claude)
+(normally r-assign-r3-core-preserved   (and ready-r3-core-preserved   agent-claude-available) assign-to-r3-core-preserved-claude)
+(normally r-assign-pipeline-expand     (and ready-pipeline-expand     agent-claude-available) assign-to-pipeline-expand-claude)
+(normally r-assign-pipeline-pattern    (and ready-pipeline-pattern    agent-claude-available) assign-to-pipeline-pattern-claude)
+(normally r-assign-r4-signatures       (and ready-r4-signatures       agent-claude-available) assign-to-r4-signatures-claude)
+(normally r-assign-fuzz-against-lean   (and ready-fuzz-against-lean   agent-claude-available) assign-to-fuzz-against-lean-claude)
+
+(claims agent:claude
+  :at "2026-04-20T02:34:52Z"
+  (given claim-v1-sexpr-csexp)
+  (normally r-cl-state-v1-sexpr-csexp claim-v1-sexpr-csexp state-claimed-v1-sexpr-csexp)
+  (normally r-cl-chain-v1-sexpr-csexp state-claimed-v1-sexpr-csexp claimed-sexpr-csexp)
+)
+
+;; Propagation rules: failures in 'sexpr-csexp' block downstream tasks
+(normally r-propagate-fuzz-against-lean-from-sexpr-csexp-failed failed-sexpr-csexp upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-sexpr-csexp-permanently-failed permanently-failed-sexpr-csexp upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-sexpr-csexp-stale-v1 stale-v1-sexpr-csexp upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-sexpr-csexp-timeout-v1 timeout-v1-sexpr-csexp upstream-blocked-fuzz-against-lean)
+(normally r-propagate-fuzz-against-lean-from-sexpr-csexp-blocked upstream-blocked-sexpr-csexp upstream-blocked-fuzz-against-lean)

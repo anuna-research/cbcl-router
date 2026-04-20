@@ -183,3 +183,18 @@
 (normally r-propagate-all-green-from-serializer-canonical-permanently-failed permanently-failed-serializer-canonical upstream-blocked-all-green)
 (normally r-propagate-all-green-from-serializer-canonical-stale-v1 stale-v1-serializer-canonical upstream-blocked-all-green)
 (normally r-propagate-all-green-from-serializer-canonical-timeout-v1 timeout-v1-serializer-canonical upstream-blocked-all-green)
+
+(claims agent:claude
+  :at "2026-04-20T02:24:37Z"
+  (given completed-serializer-canonical))
+
+(claims agent:claude
+  :at "2026-04-20T02:24:37Z"
+  (given claim-v1-all-green)
+  (normally r-cl-state-v1-all-green claim-v1-all-green state-claimed-v1-all-green)
+  (normally r-cl-chain-v1-all-green state-claimed-v1-all-green claimed-all-green)
+)
+
+(claims agent:claude
+  :at "2026-04-20T02:24:37Z"
+  (given completed-all-green))
