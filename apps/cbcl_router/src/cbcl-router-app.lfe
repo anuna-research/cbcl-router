@@ -14,6 +14,7 @@
 ;; --------------------------------------------------------------------
 
 (defun start (_type _args)
+  (load-env-overrides)
   (let* ((port (application:get_env 'cbcl_router 'http_port 18080))
          (dispatch (cowboy_router:compile
                     (list (tuple '_
@@ -34,9 +35,38 @@
        (cowboy:start_clear 'cbcl-router-http
          (list (tuple 'port port))
          (map 'env (map 'dispatch dispatch)))
-       (io:format "cbcl-lfe-router listening on 127.0.0.1:~w~n" (list port))
+       (io:format "cbcl-lfe-router listening on 0.0.0.0:~w~n" (list port))
        (tuple 'ok sup-pid))
       (other other))))
+
+;; Allow ops-time overrides via env vars so the release can read
+;; Fly/Cloudflare secrets without baking them into the image.
+(defun load-env-overrides ()
+  (case (os:getenv "CBCL_HTTP_PORT")
+    ('false 'ok)
+    (port-str
+     (application:set_env 'cbcl_router 'http_port
+                          (list_to_integer port-str))))
+  (case (os:getenv "CBCL_SECRETS_JSON")
+    ('false 'ok)
+    (json-str
+     (case (catch (jsx:decode (list_to_binary json-str)
+                              (list (tuple 'return_maps 'true))))
+       (entries (when (is_list entries))
+        (let ((keys (lists:map #'secret-map->tuple/1 entries)))
+          (application:set_env 'cbcl_router 'shared_secret_keys keys)
+          (io:format "loaded ~p shared-secret keys from env~n"
+                     (list (length keys)))))
+       (_
+        (io:format "WARN: CBCL_SECRETS_JSON failed to parse; ignoring~n"
+                   '()))))))
+
+(defun secret-map->tuple (m)
+  (tuple
+    (maps:get #"key_id" m #"")
+    (maps:get #"secret" m #"")
+    (maps:get #"principal_id" m #"")
+    (maps:get #"scopes" m '())))
 
 (defun stop (_state)
   (cowboy:stop_listener 'cbcl-router-http)

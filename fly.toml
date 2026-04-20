@@ -1,0 +1,48 @@
+# fly.toml — cbcl-lfe-router deployment config
+#
+# Deploy:
+#   fly launch --no-deploy       # first time, accept the existing fly.toml
+#   fly secrets set CBCL_SECRETS_JSON='[{"key_id":"...","secret":"...","principal_id":"...","scopes":["ingress:submit"]}]'
+#   fly deploy
+#
+# WebSockets at /agent/v1 work automatically — Fly's http_service
+# proxies WS upgrades transparently when force_https is on.
+
+app = "cbcl-lfe-router"
+primary_region = "iad"              # change to your preferred region
+
+kill_signal  = "SIGTERM"
+kill_timeout = "30s"                # give in-flight asks a chance to finish
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  # Defaults. Production secrets override via `fly secrets set`.
+  CBCL_HTTP_PORT = "18080"
+
+# Single HTTP service on port 18080; Fly terminates TLS and proxies
+# HTTP + WebSocket to the container.
+[http_service]
+  internal_port      = 18080
+  force_https        = true
+  auto_stop_machines = false        # keep machine alive — agents hold WS
+  auto_start_machines = true
+  min_machines_running = 1
+  processes          = ["app"]
+
+  [[http_service.checks]]
+    interval      = "30s"
+    timeout       = "3s"
+    grace_period  = "10s"
+    method        = "GET"
+    path          = "/healthz"
+
+# Single small machine is plenty for the small-business workload.
+# Scale later with `fly machines clone` for capacity or
+# `fly scale memory 1024` for headroom.
+[[vm]]
+  size       = "shared-cpu-1x"
+  memory_mb  = 512
+  cpu_kind   = "shared"
+  cpus       = 1

@@ -1,0 +1,12 @@
+_build/
+vendor/
+.git/
+.gitignore
+logs/
+*.beam
+erl_crash.dump
+.DS_Store
+/plans/
+
+# Tests don't need to be in the production image
+apps/cbcl_router/test/
