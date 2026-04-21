@@ -1,24 +1,54 @@
-# cbcl-lfe-router
+<h1 align="center">cbcl-lfe-router</h1>
 
-**Skeleton port of [cbcl-router](../cbcl-router) to Lisp Flavoured Erlang (LFE) on the BEAM.**
+<p align="center">
+  <strong>A CBCL router on the BEAM — capability-based routing between untrusted producers and trusted agents, with a Lean-verified parser and resource-bounded dispatch.</strong>
+</p>
 
-This is a weekend evaluation — a minimum viable skeleton to answer the question
-*"does OTP fit this problem?"* in practice rather than in theory. It is **not**
-feature-complete; see [Status](#status).
+<p align="center">
+  <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
+  <img alt="Stage: skeleton" src="https://img.shields.io/badge/stage-skeleton-orange">
+  <img alt="Parser: 156/156 vs Lean oracle" src="https://img.shields.io/badge/parser-156%2F156%20vs%20Lean%20oracle-brightgreen">
+  <img alt="Runtime: OTP 26+ / LFE" src="https://img.shields.io/badge/runtime-OTP%2026%2B%20%E2%80%A2%20LFE-blueviolet">
+</p>
 
-## Why this port exists
+<p align="center">
+  <a href="#what-this-is">What this is</a> •
+  <a href="#architecture">Architecture</a> •
+  <a href="#status">Status</a> •
+  <a href="#building">Building</a> •
+  <a href="#references">References</a>
+</p>
 
-`cbcl-router` in Rust re-implements OTP primitives by hand: supervision trees,
-per-connection processes, heartbeats, visibility deadlines, distribution for
-SPEC-003. The architecture is OTP-shaped; OTP is the native implementation
-language for that shape. The CBCL wire format is an S-expression grammar that
-maps directly onto BEAM terms, eliminating the parse-into-struct marshalling
-layer.
+---
 
-This skeleton exists to verify those claims hold in code before committing to a
-full port.
+## What this is
 
-See `../cbcl-router/docs/` (comparison tables, rationale).
+An HTTP + WebSocket router for **[CBCL](https://codeberg.org/anuna/cbcl-rs)** — the Common Business Communication Language — implemented in Lisp Flavoured Erlang on Erlang/OTP. Producers authenticate over HTTPS and `POST` CBCL messages to an ingress endpoint; consumers register capabilities over WSS; the router dispatches asks to whichever agent claimed the matching capability, appends every message to a per-receipt log, and returns receipts to the producer.
+
+The router is the **security + routing boundary** between systems: producers authenticate once, consumers register once, and the router is responsible for parsing, canonicalising, bounding, and routing every message in between.
+
+This implementation is deliberately minimal — a skeleton meant to verify that OTP's native primitives (supervision trees, per-connection processes, distribution, hot code reload) fit the problem before committing to a larger build. See [Status](#status) for what is and isn't here.
+
+> **About CBCL.** CBCL is an S-expression language for agent communication with Lean-verified safety invariants (R1–R4) and DCFL-bounded parser equivalence. The reference implementation — parser, canonicaliser, R1–R4 verifiers, and Lean 4 proofs — lives at [codeberg.org/anuna/cbcl-rs](https://codeberg.org/anuna/cbcl-rs). The language is described in O'Connor, *"CBCL: Safe Self-Extending Agent Communication"*, [arXiv:2604.14512](https://arxiv.org/abs/2604.14512), LangSec 2026.
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
+
+## Why OTP
+
+CBCL needs a router that handles many concurrent long-lived WebSocket connections, isolates failures per connection, supervises background state, and can distribute across machines. Those requirements are the problem OTP was designed for in 1996 — supervision trees, per-process isolation, `gen_server` timeouts, `net_kernel` / `global` / `pg` for distribution, hot code reload.
+
+Two additional properties fit this specific use case:
+
+- **CBCL is a Lisp; so is LFE.** A parsed CBCL message is a BEAM term directly — no intermediate struct representation, no serde layer that can drift from the grammar. The parser matches on the same shape the spec describes.
+- **Per-connection processes.** Each WebSocket is one BEAM process (~4 KB). A client disconnect kills that process cleanly; the dispatcher learns via registry monitor. No hand-rolled supervision for a surface that OTP already handles.
+
+This repository evaluates those claims against the actual spec. Four questions frame the evaluation; see [Evaluation checklist](#evaluation-checklist).
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
 
 ## Architecture
 
@@ -30,9 +60,8 @@ See `../cbcl-router/docs/` (comparison tables, rationale).
                                                                                  
  Slack slash / DM ─────┐                                                         
                        │                                                         
- elf-slack-bridge ─────┤                                                         
- (see ../elf-slack-    │                                                         
-  bridge)              │                                                         
+ chat/webhook          │                                                         
+ bridges               │                                                         
                        │    HTTPS                                 WSS            
  CLI agent ────────────┤   POST /ingress/v1/messages    /agent/v1                
  (claude code, etc.)   │   Authorization: Bearer shr_*                           
@@ -52,74 +81,32 @@ See `../cbcl-router/docs/` (comparison tables, rationale).
                            └───────────────────────┘          with a bearer      
 ```
 
-The router is the **security + routing boundary**: producers authenticate once
-over HTTPS, consumers register a capability over WSS, the router fans the
-messages between them and persists receipts. Add/remove agents without touching
-producers; add/remove producers without touching agents.
+Producers authenticate once over HTTPS. Consumers register a capability over WSS. The router fans messages between them and persists receipts. Agents and producers are added or removed independently; neither side has a direct binding to the other.
 
-### CBCL as a security boundary between systems
+### CBCL as a security boundary
 
-CBCL is more than a wire format — paired with the router it acts as a DMZ
-between untrusted systems (Slack, webhooks, CLI tools, third-party integrations)
-and trusted internal agents (calendar, tickets, HR, whatever).
+CBCL is more than a wire format — paired with a router it acts as a DMZ between untrusted systems (Slack, webhooks, CLI tools, third-party integrations) and trusted internal agents (calendar, tickets, HR, whatever).
 
-The strength of that boundary rests on a deliberate choice of language-theoretic
-complexity class. Per the LangSec tradition, the *computational complexity class
-of an input language* determines the *category of bugs* its parsers can exhibit.
-KQML and FIPA-ACL (CFG) admit stack-based weird machines. MCP and unstructured
-LLM-agent tool-calls (Turing-complete inputs) make validity undecidable. CBCL
-is pinned to **DCFL** — the minimal class that supports nested structure while
-guaranteeing every conformant parser produces the *same* parse tree for every
-input. Parser differential attacks are ruled out by construction, and
-self-extension via dialects stays inside DCFL because dialect definitions are
-themselves valid CBCL messages.
+The strength of that boundary rests on a deliberate choice of language-theoretic complexity class. Per the LangSec tradition, the *computational complexity class of an input language* determines the *category of bugs* its parsers can exhibit. KQML and FIPA-ACL (CFG) admit stack-based weird machines. MCP and unstructured LLM-agent tool-calls (Turing-complete inputs) make validity undecidable. **CBCL is pinned to DCFL** — the minimal class that supports nested structure while guaranteeing every conformant parser produces the *same* parse tree for every input. Parser differential attacks are ruled out by construction, and self-extension via dialects stays inside DCFL because dialect definitions are themselves valid CBCL messages.
 
-Three safety invariants are machine-checked in Lean 4 and enforced in the Rust
-reference (`../cbcl-rs`), also surfaced here in the LFE port:
+Three safety invariants are machine-checked in Lean 4 and surfaced here in the LFE port:
 
-- **R1 (No Recursion)** — dialect templates are purely declarative.
-  No cycles, iteration, or reflection.
-- **R2 (Resource Bounds)** — every dialect declares static depth,
-  expansion-size, and verification-time caps, enforced at definition *and*
-  runtime.
-- **R3 (Core Preservation)** — the eight core performatives (`tell`, `ask`,
-  `reply`, `hello`, `bye`, `ok`, `error`, `cancel`) cannot be redefined.
+- **R1 (No Recursion)** — dialect templates are purely declarative. No cycles, iteration, or reflection.
+- **R2 (Resource Bounds)** — every dialect declares static depth, expansion-size, and verification-time caps, enforced at definition *and* runtime.
+- **R3 (Core Preservation)** — the eight core performatives (`tell`, `ask`, `reply`, `hello`, `bye`, `ok`, `error`, `cancel`) cannot be redefined.
 
-Published as O'Connor, "CBCL: Safe Self-Extending Agent Communication"
-([arXiv:2604.14512](https://arxiv.org/abs/2604.14512)) for the 2026
-LangSec workshop. The paper's closing line frames the stakes: *"formally
-bounding what agents can express to each other is a precondition for
-oversight."*
+Published as O'Connor, *"CBCL: Safe Self-Extending Agent Communication"* ([arXiv:2604.14512](https://arxiv.org/abs/2604.14512)) for the 2026 LangSec workshop. The paper's closing line frames the stakes: *"formally bounding what agents can express to each other is a precondition for oversight."*
 
 Every message crossing the boundary is:
 
-- **Authenticated** — bearer tokens at `/ingress/v1/messages` and `/agent/v1`.
-  No anonymous traffic reaches agents.
-- **Canonicalised** — the parser rejects malformed CBCL and rewrites every
-  accepted message into a canonical byte form. No "smuggle an interpretation
-  difference past the parser" attacks.
-- **Capability-scoped** — producers submit asks to a `<dialect>:<verb>`
-  capability; the router routes to whichever agent claimed that capability.
-  Producers can't address a specific agent by name, and agents only see
-  messages for capabilities they explicitly registered. Adding a new producer
-  doesn't grant new agent access; adding a new agent doesn't widen the
-  producer's reach.
-- **Audited** — every ask and reply is appended to a per-receipt log
-  (`GET /receipts/:id`). Attribution (who submitted, which agent replied,
-  when) is built in.
-- **Resource-bounded** — R1–R3 invariants (depth, expansion size,
-  verification time) cap how much work any single message can force from
-  an agent's process. Currently stubbed in the LFE skeleton; enforced in
-  the Rust reference.
-- **Shape-validated** — R5 (planned) checks that messages conform to their
-  declared dialect before dispatch, rejecting schema mismatches at the
-  boundary rather than inside agent code.
+- **Authenticated** — bearer tokens at `/ingress/v1/messages` and `/agent/v1`. No anonymous traffic reaches agents.
+- **Canonicalised** — the parser rejects malformed CBCL and rewrites every accepted message into a canonical byte form. No "smuggle an interpretation difference past the parser" attacks.
+- **Capability-scoped** — producers submit asks to a `<dialect>:<verb>` capability; the router routes to whichever agent claimed that capability. Producers can't address a specific agent by name, and agents only see messages for capabilities they explicitly registered. Adding a new producer doesn't grant new agent access; adding a new agent doesn't widen the producer's reach.
+- **Audited** — every ask and reply is appended to a per-receipt log (`GET /receipts/:id`). Attribution (who submitted, which agent replied, when) is built in.
+- **Resource-bounded** — R1–R3 invariants (depth, expansion size, verification time) cap how much work any single message can force from an agent's process. Verified in this LFE port against 32 Lean-derived vectors, alongside R4 (Ed25519 signatures).
+- **Shape-validated** — R5 (planned) checks that messages conform to their declared dialect before dispatch, rejecting schema mismatches at the boundary rather than inside agent code.
 
-Practical consequence: a Slack bridge can accept arbitrary user input
-without granting Slack users the ability to inject arbitrary operations
-into your internal systems. The bridge builds a CBCL ask; the router
-authenticates it; the agent decides whether to act on it. Same model for
-any other external ingress: webhooks, chat, email, CLI agents.
+Practical consequence: a Slack bridge can accept arbitrary user input without granting Slack users the ability to inject arbitrary operations into your internal systems. The bridge builds a CBCL ask; the router authenticates it; the agent decides whether to act on it. Same model for any other external ingress: webhooks, chat, email, CLI agents.
 
 ### Internal OTP supervision
 
@@ -145,9 +132,7 @@ any other external ingress: webhooks, chat, email, CLI agents.
   └──────────────────────────────────────────────────────────┘
 ```
 
-Every agent connection is one BEAM process (~4 KB). A WebSocket disconnect
-kills that process; the dispatcher learns via registry monitor. No hand-rolled
-"supervisor" module — OTP does this natively.
+Every agent connection is one BEAM process (~4 KB). A WebSocket disconnect kills that process; the dispatcher learns via registry monitor. No hand-rolled "supervisor" module — OTP does this natively.
 
 ### Request flow — one `/ingress/v1/messages` POST
 
@@ -173,10 +158,7 @@ kills that process; the dispatcher learns via registry monitor. No hand-rolled
     │◀─ask + reply─────│                                   │
 ```
 
-The `/ingress/v1/messages` POST returns **immediately** after dispatch — the
-agent's reply is asynchronous, retrieved via `GET /receipts/:id`. For slow
-producers like Slack slash commands, the bridge polls the receipt endpoint
-inside its reply window.
+The `/ingress/v1/messages` POST returns **immediately** after dispatch — the agent's reply is asynchronous, retrieved via `GET /receipts/:id`. For slow producers like Slack slash commands, the bridge polls the receipt endpoint inside its reply window.
 
 ### Deployment (today)
 
@@ -199,8 +181,12 @@ Fly.io, region: sin (Singapore)
 DNS:     anuna.io zone (Cloudflare, DNS-only) → CNAME *.fly.dev
 Secrets: Fly encrypted store (CBCL_SECRETS_JSON, AGENT_SECRET, ...)
 State:   ETS (ephemeral, wiped on redeploy; mnesia+volume on roadmap)
-Scale:   1 machine per app (HA pair needs SPEC-003 clustering)
+Scale:   1 machine per app (HA pair needs clustering; not in scope)
 ```
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
 
 ## Layout
 
@@ -212,7 +198,9 @@ cbcl-lfe-router/
 │   │   ├── cbcl_router.app.src           OTP application manifest
 │   │   ├── cbcl-router-app.lfe           application behaviour
 │   │   ├── cbcl-router-sup.lfe           top-level supervisor
-│   │   ├── cbcl-parser.lfe               CBCL parser (minimal skeleton)
+│   │   ├── cbcl-parser.lfe               Layer 1–3 parser + canonical serialiser
+│   │   ├── cbcl-csexp.lfe                RFC 9804 CSEXP parser
+│   │   ├── cbcl-vector-diff.lfe          differential harness + pipeline evaluator
 │   │   ├── cbcl-ingress-handler.lfe      HTTP POST /ingress/v1/messages
 │   │   ├── cbcl-agent-ws.lfe             WebSocket /agent/v1
 │   │   ├── cbcl-dispatcher.lfe           capability → agent routing
@@ -224,13 +212,25 @@ cbcl-lfe-router/
 │       └── cbcl-parser-tests.lfe         parser differential tests
 ├── config/
 │   └── sys.config                        runtime config
-└── scripts/
-    └── keygen.sh                         shared-secret generator (stub)
+├── scripts/
+│   ├── fetch-test-vectors.sh             pin oracle corpus from cbcl-rs
+│   ├── fuzz_against_lean.py              live fuzz vs Lean binary
+│   ├── demo.sh                           end-to-end round trip
+│   └── keygen.sh                         shared-secret generator (stub)
+└── docs/
+    ├── PARSER-STATUS.md                  156/156 parity + fuzz regime
+    ├── DEPLOY-FLY.md                     deployment guide
+    ├── cbcl-lfe-router-deck.md           technical deck
+    └── cbcl-lfe-router-pitch-deck.md     pitch deck
 ```
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
 
 ## Building
 
-Requires Erlang/OTP 26+, rebar3, and rebar3_lfe plugin.
+Requires **Erlang/OTP 26+**, **rebar3**, and the **rebar3_lfe plugin**.
 
 ```bash
 rebar3 compile                    # compile LFE + Erlang
@@ -239,6 +239,26 @@ rebar3 eunit                      # run unit tests
 rebar3 as prod release            # production release
 ```
 
+Parser-parity sanity check (requires a local copy of the CBCL test vectors — fetched on demand, not vendored):
+
+```bash
+./scripts/fetch-test-vectors.sh
+echo '(cbcl-vector-diff:run-everything)' | rebar3 lfe repl
+# → GRAND TOTAL: total=156 pass=156 fail=0
+```
+
+End-to-end round trip (HTTP ingress → WS agent → receipt):
+
+```bash
+./scripts/demo.sh
+```
+
+Deploy: `fly deploy`. See [docs/DEPLOY-FLY.md](docs/DEPLOY-FLY.md).
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
+
 ## Status
 
 This is a **skeleton**. What works:
@@ -246,44 +266,57 @@ This is a **skeleton**. What works:
 - [x] OTP supervision topology
 - [x] HTTP ingress endpoint accepting CBCL bytes
 - [x] WebSocket agent connection (hello + basic message routing)
-- [x] Minimum CBCL parser (hand-written, recursive descent; covers
-      `(lang dialect (performative @recipient content :kw val ...))`)
+- [x] Full CBCL grammar: Layer 1 (S-expr + CSEXP), Layer 2 (simple / meta / wrapped messages), Layer 3 (dialect definitions), canonical serialiser
+- [x] Differential testing against the Lean-derived oracle from [cbcl-rs](https://codeberg.org/anuna/cbcl-rs) — **156/156** vectors green, plus `fuzz_against_lean.py` driving the live Lean binary (see [docs/PARSER-STATUS.md](docs/PARSER-STATUS.md))
+- [x] R1–R4 safety-constraint verification: no-recursion, resource bounds, core preservation, Ed25519 signatures
 - [x] ETS-backed receipt log with `(receipt_id, seq)` keys
 - [x] Shared-secret auth stub (accepts `Bearer shr_<key>.<secret>`)
 - [x] Dispatcher with capability-keyed in-memory queue
 
 What's stubbed or missing:
 
-- [ ] Full CBCL grammar coverage (currently handles Layer 1 + basic Layer 2)
-- [ ] Differential testing harness against `cbcl-rs` Lean reference
-- [ ] R1–R3 formal resource bounds enforcement
-- [ ] R5 shape + causal verification (SPEC-002)
-- [ ] Supervision policies (fail_stop, redispatch) per SPEC-001 REQ-011
+- [ ] R5 shape + causal verification
+- [ ] Supervision policies (fail_stop, redispatch)
 - [ ] RFC 9421 webhook signing
-- [ ] JWT authenticator (SPEC-004 REQ-402)
-- [ ] DID authenticator (SPEC-004 REQ-403)
+- [ ] JWT authenticator
+- [ ] DID authenticator
 - [ ] Argon2id for shared-secret verification (currently constant-time eq on plaintext)
 - [ ] Firehose subscription endpoint
 - [ ] Dialect gossip
 - [ ] Prometheus metrics
 - [ ] Mnesia substrate (currently ETS; lost on restart)
 
+[↑ Back to top](#cbcl-lfe-router)
+
+---
+
 ## Evaluation checklist
 
-After the skeleton compiles and the `rebar3 shell` demo runs, judge on:
+The skeleton is a tool for answering four questions, in order:
 
-1. **Does the parser feel right?** Pattern matching on S-expressions as BEAM
-   terms versus struct field access in Rust.
-2. **Does supervision feel right?** A `supervisor` child spec versus ~500
-   LOC of custom supervision logic.
-3. **Does the per-connection-process model feel right?** Each WebSocket is its
-   own gen_server; crashes isolated; scaling is process count.
-4. **Does the language-for-the-problem match feel right?** LFE for lisp wire
-   format, OTP for supervised long-lived connection management.
+1. **Does the parser feel right?** Pattern matching on S-expressions as BEAM terms, directly on the shape the grammar describes.
+2. **Does supervision feel right?** A `supervisor` child spec for the full topology, versus hand-rolled supervision code.
+3. **Does the per-connection-process model feel right?** Each WebSocket is its own `gen_server`; crashes isolated; scaling is process count.
+4. **Does the language-for-the-problem match feel right?** LFE for the Lisp wire format; OTP for supervised long-lived connection management.
 
-If yes on all four: commit to the full port. If no on any: document what felt
-wrong and decide.
+If yes on all four: this is the production substrate. If no on any: document what felt wrong and revisit.
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
+
+## References
+
+- [**cbcl-rs**](https://codeberg.org/anuna/cbcl-rs) — reference CBCL implementation (parser, canonicaliser, R1–R4 verifiers, Lean 4 proofs). This LFE port tracks cbcl-rs's canonical EBNF at `cbcl-rs/docs/cbcl-grammar.ebnf` and passes the JSON-oracle corpus derived from the Lean-verified `cbcl-parse` binary.
+- O'Connor, *"CBCL: Safe Self-Extending Agent Communication"*, [arXiv:2604.14512](https://arxiv.org/abs/2604.14512), LangSec 2026.
+- [docs/PARSER-STATUS.md](docs/PARSER-STATUS.md) — parser-parity report and fuzz regime.
+- [docs/cbcl-lfe-router-deck.md](docs/cbcl-lfe-router-deck.md) — technical presentation.
+- [docs/cbcl-lfe-router-pitch-deck.md](docs/cbcl-lfe-router-pitch-deck.md) — pitch presentation.
+
+[↑ Back to top](#cbcl-lfe-router)
+
+---
 
 ## License
 
-Apache-2.0.
+Apache-2.0. See [LICENSE](LICENSE).
