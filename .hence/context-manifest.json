@@ -1,0 +1,15 @@
+{
+  "task_id": "deps-and-layout",
+  "token_budget": 8000,
+  "tokens_used": 169,
+  "elements_selected": [
+    {
+      "source": "plan-meta/description",
+      "content": "Add implementation dependencies to rebar.config and create the module\n     layout mandated by the Purity Boundary Map (Section 7).\n     Dependencies to add: enacl (libsodium NIF for Ed25519/ChaCha20-Poly1305/\n     Ristretto255), jose (EdDSA JWT per NFR-007), argon2id (if admin secret\n     hashing needed), telemetry, prometheus (for OBS-003..005), proper (test\n     profile). Layout: apps/cbcl_router/src/crypto_core/ (pure modules,\n     cbcl-crypto-*.lfe) and apps/cbcl_router/src/auth_shell/ (effectful\n     modules, cbcl-auth-shell-*.lfe). Create empty .lfe stubs for every\n     module named in Section 7 tables so rebar compile succeeds before\n     implementation begins.",
+      "token_cost": 169,
+      "priority": "PlanMeta"
+    }
+  ],
+  "elements_excluded": [],
+  "constructed_at": "2026-04-24T23:41:12Z"
+}
