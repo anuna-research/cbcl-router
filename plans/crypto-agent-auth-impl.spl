@@ -1001,3 +1001,7 @@
 (meta r-assign-phase3-quality-gate-security
   (description "Phase 3 gate reviewed by security agent")
   (justification "Tier 1: security must sign off before the system transitions to 'completed'"))
+
+(claims agent:security
+  :at "2026-04-24T22:47:00Z"
+  (given phase2-gate-passed))
