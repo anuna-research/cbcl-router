@@ -7,7 +7,7 @@ audience: security, architecture, protocol, router-operators
 created: 2026-04-24
 source-protocol: ../../handbook/engineering/usdd-agent-protocol.md
 related:
-  - ../docs/SPEC-006-cbcl-sdk-architecture.md
+  - ./SPEC-006-cbcl-sdk-architecture.md
   - ../plans/crypto-agent-auth.spl
 license: CC BY 4.0
 ---
