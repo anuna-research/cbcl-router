@@ -1,0 +1,66 @@
+%% SPEC-007 — Admin bootstrap and capability chain
+%% Shows: env var bootstrap → admin enrolls admin → admin enrolls agent
+%% Render with:
+%%   npx -y @mermaid-js/mermaid-cli \
+%%        -c docs/diagrams/mermaid-config.json \
+%%        -i docs/diagrams/crypto-auth-admin-bootstrap.mmd \
+%%        -o docs/diagrams/crypto-auth-admin-bootstrap.svg
+
+flowchart TD
+    ENV["<b>CBCL_ADMIN_PUBKEY</b><br/><i>hex Ed25519 public key<br/>in router environment</i>"]
+
+    subgraph Startup["Router startup"]
+        BOOT["register bootstrap-admin<br/><i>public_key = CBCL_ADMIN_PUBKEY<br/>capabilities = [admin]<br/>status = bootstrap<br/>overwrites on every restart</i>"]
+    end
+
+    subgraph AdminAuth["Bootstrap admin authenticates"]
+        CHAL1["GET /auth/v1/challenge<br/><i>agent_id = bootstrap-admin</i>"]
+        SIGN1["Ed25519.sign(private_key,<br/>nonce ‖ timestamp ‖ agent_id)"]
+        TOK1["POST /auth/v1/verify<br/>→ session_token"]
+    end
+
+    subgraph EnrollAdmin["Bootstrap admin enrolls admin-2"]
+        ISS1["POST issue_mnemonic<br/><i>agent_id = admin-2<br/>capabilities = [admin]<br/>Authorization: session_token</i>"]
+        PHRASE1["<b>three word phrase</b><br/><i>delivered out-of-band<br/>to admin-2 operator</i>"]
+        SPAKE1["SPAKE2 enrollment<br/><i>admin-2 public key registered<br/>phrase consumed</i>"]
+    end
+
+    subgraph EnrollAgent["admin-2 enrolls agent-1"]
+        ISS2["POST issue_mnemonic<br/><i>agent_id = agent-1<br/>capabilities = [agent]<br/>Authorization: admin-2 session_token</i>"]
+        PHRASE2["<b>three word phrase</b><br/><i>delivered out-of-band<br/>to agent-1 operator</i>"]
+        SPAKE2["SPAKE2 enrollment<br/><i>agent-1 public key registered<br/>phrase consumed</i>"]
+    end
+
+    subgraph Registry["Agent Registry"]
+        R1["bootstrap-admin<br/><i>capabilities: [admin]<br/>status: bootstrap</i>"]
+        R2["admin-2<br/><i>capabilities: [admin]<br/>status: active</i>"]
+        R3["agent-1<br/><i>capabilities: [agent]<br/>status: active</i>"]
+    end
+
+    ENV -->|"read at startup"| BOOT
+    BOOT --> R1
+    BOOT --> CHAL1
+    CHAL1 --> SIGN1 --> TOK1
+
+    TOK1 -->|"authenticated"| ISS1
+    ISS1 --> PHRASE1 --> SPAKE1 --> R2
+
+    R2 -->|"admin-2 authenticates<br/>same Ed25519 flow"| ISS2
+    ISS2 --> PHRASE2 --> SPAKE2 --> R3
+
+    note1["<i>CBCL_ADMIN_PUBKEY is a public key —<br/>not a secret. Safe for Fly secrets,<br/>Kubernetes ConfigMap, .env files.</i>"]
+    note2["<i>Private key never touches the router.<br/>Restart with new env var = new bootstrap admin.</i>"]
+
+    classDef env fill:#DAD8D3,stroke:#A87235,stroke-width:2px,color:#1a1a18
+    classDef startup fill:#ECEAE5,stroke:#4A7A49,stroke-width:2px,color:#1a1a18
+    classDef auth fill:#ECEAE5,stroke:#4A7A49,stroke-width:1.5px,color:#1a1a18
+    classDef enroll fill:#F5F4F1,stroke:#8A8A85,stroke-width:1px,color:#1a1a18
+    classDef registry fill:#DAD8D3,stroke:#4A7A49,stroke-width:2px,color:#1a1a18
+    classDef note fill:#F5F4F1,stroke:none,color:#8A8A85
+
+    class ENV env
+    class BOOT startup
+    class CHAL1,SIGN1,TOK1 auth
+    class ISS1,PHRASE1,SPAKE1,ISS2,PHRASE2,SPAKE2 enroll
+    class R1,R2,R3 registry
+    class note1,note2 note

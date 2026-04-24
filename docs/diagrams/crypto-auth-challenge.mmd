@@ -1,0 +1,39 @@
+%% SPEC-007 — Post-enrollment Ed25519 challenge-response auth flow
+%% Render with:
+%%   npx -y @mermaid-js/mermaid-cli \
+%%        -c docs/diagrams/mermaid-config.json \
+%%        -i docs/diagrams/crypto-auth-challenge.mmd \
+%%        -o docs/diagrams/crypto-auth-challenge.svg
+
+sequenceDiagram
+    autonumber
+
+    participant Agent as Agent Process<br/>(holds private key)
+    participant Router as Router<br/>(ChallengeStore + Registry)
+
+    note over Agent,Router: mnemonic long since discarded<br/>agent_id is enrolled in registry
+
+    Agent->>Router: GET /auth/v1/challenge?agent_id=<id>
+    Router->>Router: lookup agent_id → active<br/>generate {challenge_id, nonce: 32 random bytes, expires: +60s}
+    Router-->>Agent: {challenge_id, nonce, expires_at}
+
+    Agent->>Agent: msg = nonce ‖ timestamp_u64_be ‖ agent_id_utf8<br/>signature = Ed25519.sign(private_key, msg)
+
+    Agent->>Router: POST /auth/v1/verify<br/>{agent_id, challenge_id, timestamp, signature}
+
+    Router->>Router: consume challenge (single-use CAS)<br/>lookup public_key for agent_id<br/>check |timestamp − clock| ≤ 30s<br/>Ed25519.verify(public_key, msg, signature)
+    Router->>Router: write audit log entry
+
+    alt all checks pass
+        Router-->>Agent: 200 {session_token, expires_at}
+    else signature invalid
+        Router-->>Agent: 401 invalid_signature
+    else timestamp stale
+        Router-->>Agent: 401 timestamp_stale
+    else challenge consumed / expired
+        Router-->>Agent: 410 challenge_consumed / challenge_expired
+    else agent revoked
+        Router-->>Agent: 403 agent_revoked
+    end
+
+    note over Agent,Router: session_token attached to subsequent requests<br/>new challenge needed after token expires (NFR-007: ≤1h)

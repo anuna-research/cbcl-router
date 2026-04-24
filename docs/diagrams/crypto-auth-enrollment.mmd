@@ -1,0 +1,45 @@
+%% SPEC-007 — Enrollment flow: SPAKE2 + 3-word phrase + Ed25519 key registration
+%% Render with:
+%%   npx -y @mermaid-js/mermaid-cli \
+%%        -c docs/diagrams/mermaid-config.json \
+%%        -i docs/diagrams/crypto-auth-enrollment.mmd \
+%%        -o docs/diagrams/crypto-auth-enrollment.svg
+
+sequenceDiagram
+    autonumber
+
+    actor Admin
+    participant Router as Router<br/>(MnemonicStore + Registry)
+    actor AgentOp as Agent Operator
+    participant Agent as Agent Process<br/>(Ed25519 keypair)
+
+    note over Agent: has permanent Ed25519 keypair<br/>generated at first start
+
+    Admin->>Router: issue_mnemonic(agent_id, ttl=1h)
+    Router-->>Admin: "solar myth crane"<br/><small>33-bit entropy, 3 BIP39 words</small>
+    note over Router: stores HMAC(phrase) with expiry<br/>phrase itself never persisted
+
+    Admin->>AgentOp: deliver phrase out-of-band<br/><small>(Signal, email, in-person)</small>
+    AgentOp->>Agent: configure phrase
+
+    note over Agent,Router: SPAKE2 handshake begins
+    Agent->>Router: msg_A = M_A + w·G  where w = f(word indices)
+    Router->>Router: validate phrase: not expired, not consumed
+    Router-->>Agent: msg_B = M_B + w·G
+
+    Agent->>Agent: derive session key K<br/>compute MAC_A = HMAC(K, "agent"‖A‖B)
+    Agent->>Router: MAC_A
+
+    Router->>Router: verify MAC_A<br/>⚡ atomically mark phrase consumed (CAS)
+    Router->>Router: derive session key K<br/>compute MAC_B = HMAC(K, "router"‖A‖B)
+    Router-->>Agent: MAC_B
+
+    Agent->>Agent: verify MAC_B<br/><small>proves router knew the phrase — no MITM</small>
+
+    note over Agent,Router: enrollment payload, encrypted under K
+    Agent->>Router: Encrypt(K, {agent_id, ed25519_public_key, timestamp})
+    Router->>Router: decrypt · verify timestamp (±60s)<br/>register public key in registry
+    Router-->>Agent: Encrypt(K, {agent_id, enrolled_at, router_pubkey})
+
+    Agent->>Agent: discard phrase from memory
+    note over Agent: future auth uses Ed25519 only

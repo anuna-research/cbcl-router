@@ -1,0 +1,65 @@
+%% SPEC-007 — Component diagram: pure core vs effectful shell (purity boundary map)
+%% Render with:
+%%   npx -y @mermaid-js/mermaid-cli \
+%%        -c docs/diagrams/mermaid-config.json \
+%%        -i docs/diagrams/crypto-auth-components.mmd \
+%%        -o docs/diagrams/crypto-auth-components.svg
+
+flowchart TB
+    subgraph Shell["Effectful Shell  —  I/O, state, network"]
+        direction TB
+        ENT["<b>entropy</b><br/><i>OS CSPRNG<br/>/dev/urandom · getrandom</i>"]
+        ENROLL["<b>enrollment</b><br/><i>SPAKE2 orchestration<br/>network send / recv / timer</i>"]
+        MSTORE["<b>mnemonic_store</b><br/><i>MnomicStore CAS<br/>Mnesia pending-enrollment</i>"]
+        REG["<b>registry</b><br/><i>AgentRegistry<br/>ETS cache · Mnesia durable</i>"]
+        CSTORE["<b>challenge_store</b><br/><i>issue · consume (CAS)<br/>ETS with TTL</i>"]
+        AUDIT["<b>audit_log</b><br/><i>append-only durable log<br/>write-before-respond</i>"]
+        HTTP["<b>http_handler</b><br/><i>Cowboy: /enroll · /challenge · /verify</i>"]
+        CLOCK["<b>clock</b><br/><i>system time for<br/>timestamp validation</i>"]
+    end
+
+    subgraph Core["Pure Core  —  no I/O, deterministic"]
+        direction TB
+        BIP39["<b>bip39</b><br/><i>wordlist encode / decode<br/>index → word → index</i>"]
+        SPAKE2["<b>spake2</b><br/><i>state machine: initiate · respond<br/>MAC compute · verify</i>"]
+        ED25519["<b>ed25519</b><br/><i>keygen · sign · verify<br/>RFC 8032 / Ristretto255</i>"]
+        CHAL["<b>challenge</b><br/><i>construct signed message<br/>nonce ‖ timestamp ‖ agent_id</i>"]
+        AEAD["<b>aead</b><br/><i>ChaCha20-Poly1305<br/>enrollment payload encrypt / decrypt</i>"]
+        HMAC["<b>mnemonic_hmac</b><br/><i>HMAC-SHA256(server_secret, indices)<br/>phrase identity for store</i>"]
+    end
+
+    subgraph Boundary["Boundary Contracts  —  types crossing shell → core"]
+        direction LR
+        B1["Entropy :: binary(5)<br/><small>word-index bytes</small>"]
+        B2["EnrollmentPhrase :: [string()]<br/><small>3 BIP39 words</small>"]
+        B3["SessionKey :: binary(32)<br/><small>ephemeral SPAKE2 output</small>"]
+        B4["Ed25519PublicKey :: binary(32)"]
+        B5["ChallengeNonce :: binary(32)"]
+        B6["SignedMessage :: binary()"]
+    end
+
+    %% Shell feeds entropy into core
+    ENT -->|"binary(5) word indices"| BIP39
+    ENT -->|"binary(32) nonce"| CHAL
+    ENT -->|"binary(32) seed"| ED25519
+
+    %% Enrollment orchestration calls pure core
+    ENROLL -->|"password bytes"| SPAKE2
+    ENROLL -->|"payload bytes"| AEAD
+    MSTORE -->|"phrase indices"| HMAC
+
+    %% Auth path
+    CSTORE -->|"nonce"| CHAL
+    REG -->|"public key"| ED25519
+    HTTP -->|"signed message"| ED25519
+
+    %% Shell → core dependency direction (core never imports shell)
+    CLOCK -.->|"timestamp (shell boundary)"| CHAL
+
+    classDef shell fill:#E3E1DC,stroke:#A87235,stroke-width:1.5px,color:#1a1a18
+    classDef core fill:#ECEAE5,stroke:#4A7A49,stroke-width:2px,color:#1a1a18
+    classDef boundary fill:#DAD8D3,stroke:#8A8A85,stroke-width:1px,color:#1a1a18
+
+    class ENT,ENROLL,MSTORE,REG,CSTORE,AUDIT,HTTP,CLOCK shell
+    class BIP39,SPAKE2,ED25519,CHAL,AEAD,HMAC core
+    class B1,B2,B3,B4,B5,B6 boundary
