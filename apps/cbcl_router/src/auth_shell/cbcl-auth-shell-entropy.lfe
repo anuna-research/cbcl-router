@@ -7,6 +7,5 @@
   (export
     (generate 1)))
 
-(defun generate (_n)
-  ;; TODO: implement via crypto:strong_rand_bytes/1
-  (error 'not_implemented))
+(defun generate (n)
+  (crypto:strong_rand_bytes n))
