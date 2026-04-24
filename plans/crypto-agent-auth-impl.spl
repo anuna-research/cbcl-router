@@ -1,0 +1,1003 @@
+; =============================================================================
+; SPEC-007 — Cryptographic Agent Auth System (Phase 3: Implementation)
+;
+; This plan covers USDD Phase 3 — implementation of SPEC-007 in the
+; cbcl-lfe-router codebase. It builds on the Phase 1/2 work in
+; `plans/crypto-agent-auth.spl`; the gate literal `phase2-gate-passed` must
+; be asserted (by the security agent) before any task in this plan becomes
+; ready.
+;
+; Structure follows the Purity Boundary Map (Section 7 of the spec):
+;   1. Foundation — deps, module layout, boundary enforcement
+;   2. Pure crypto core — primitives with no I/O (crypto_core.*)
+;   3. Infrastructure — server_secret + router keypair lifecycles
+;   4. Effectful shell — Mnesia/ETS/audit/rate-limit/session-token/enrollment
+;   5. HTTP layer — challenge / verify / router-pubkey / enroll WebSocket
+;   6. Admin + capability — bootstrap admin, capability gates, admin APIs
+;   7. Observability — OBS-001..005
+;   8. Verification — property, mutation, fuzz, concurrency, integration
+;   9. Gates — Tier 1 adversarial review + Phase 3 quality gate
+;
+; This is a USDD Tier 1 plan. Every module in the pure core requires
+; mutation testing (≥ 90% kill rate) and every Tier 1 module undergoes
+; cross-model adversarial review before the Phase 3 quality gate closes.
+; =============================================================================
+
+(meta plan
+  (id "SPEC-007-crypto-agent-auth-impl")
+  (title "Cryptographic Agent Auth System — Phase 3 Implementation")
+  (version "1.0.0")
+  (status "active")
+  (created "2026-04-25")
+  (author "agent:claude")
+  (spec "SPEC-007")
+  (description
+    "USDD Phase 3 implementation of SPEC-007 in cbcl-lfe-router.
+     Implements the full purity-boundary-map module set: pure crypto_core
+     (Ed25519, BIP39, SPAKE2 on Ristretto255, ChaCha20-Poly1305, challenge
+     construction, HKDF subkeys, HMAC chains) and the effectful auth_shell
+     (entropy, clock, Mnesia-backed stores, audit log, rate limiter, session
+     tokens, WebSocket enrollment, Cowboy HTTP). Includes bootstrap-admin
+     flow (CBCL_ADMIN_PUBKEY), capability enforcement, observability, and
+     the full TEST-001..062 verification plan. Gate: Tier 1 adversarial
+     review + human domain-expert sign-off."))
+
+; --- AGENTS ---
+; claude   — default implementer for every task in this plan
+; security — adversarial review and Tier 1 sign-off (Tier 1 tasks only)
+
+(given agent-claude-available)
+(given agent-security-available)
+
+; --- PROPERTIES ---
+(given tier1-security-sensitive)
+
+; =============================================================================
+; TASKS
+; =============================================================================
+
+; --- 1. Foundation ---
+(given task-deps-and-layout)
+(given task-boundary-enforcement)
+
+; --- 2. Pure crypto core ---
+(given task-core-ed25519)
+(given task-core-bip39)
+(given task-core-aead)
+(given task-core-spake2)
+(given task-core-challenge-msg)
+(given task-core-subkeys-macs)
+
+; --- 3. Infrastructure ---
+(given task-server-secret)
+(given task-router-keypair)
+
+; --- 4. Effectful shell ---
+(given task-shell-entropy-clock)
+(given task-shell-mnemonic-store)
+(given task-shell-registry)
+(given task-shell-challenge-store)
+(given task-shell-audit-log)
+(given task-shell-enrollment-session)
+(given task-shell-rate-limiter)
+(given task-shell-session-token)
+
+; --- 5. HTTP layer ---
+(given task-http-endpoints)
+
+; --- 6. Admin + capability ---
+(given task-bootstrap-admin)
+(given task-capability-enforcement)
+(given task-admin-apis)
+
+; --- 7. Observability ---
+(given task-observability)
+
+; --- 8. Verification ---
+(given task-tests-crypto-core)
+(given task-tests-enrollment-path)
+(given task-tests-auth-path)
+(given task-tests-rotation-rate-admin)
+(given task-tests-server-secret-router-keypair)
+(given task-tests-audit-log)
+(given task-tests-fuzzing)
+(given task-tests-nfr-performance)
+(given task-tests-integration-e2e)
+
+; --- 9. Gates ---
+(given task-phase3-tier1-review)
+(given task-phase3-quality-gate)
+
+; =============================================================================
+; TASK METADATA
+; =============================================================================
+
+(meta task-deps-and-layout
+  (description
+    "Add implementation dependencies to rebar.config and create the module
+     layout mandated by the Purity Boundary Map (Section 7).
+     Dependencies to add: enacl (libsodium NIF for Ed25519/ChaCha20-Poly1305/
+     Ristretto255), jose (EdDSA JWT per NFR-007), argon2id (if admin secret
+     hashing needed), telemetry, prometheus (for OBS-003..005), proper (test
+     profile). Layout: apps/cbcl_router/src/crypto_core/ (pure modules,
+     cbcl-crypto-*.lfe) and apps/cbcl_router/src/auth_shell/ (effectful
+     modules, cbcl-auth-shell-*.lfe). Create empty .lfe stubs for every
+     module named in Section 7 tables so rebar compile succeeds before
+     implementation begins.")
+  (acceptance
+    "`rebar3 compile` succeeds. All deps resolve.
+     Empty LFE stub modules exist for: cbcl-crypto-ed25519, cbcl-crypto-bip39,
+     cbcl-crypto-aead, cbcl-crypto-spake2, cbcl-crypto-challenge,
+     cbcl-crypto-subkeys, cbcl-crypto-mnemonic-hmac, cbcl-crypto-audit-mac,
+     cbcl-auth-shell-entropy, cbcl-auth-shell-clock, cbcl-auth-shell-mnemonic-store,
+     cbcl-auth-shell-registry, cbcl-auth-shell-challenge-store,
+     cbcl-auth-shell-audit-log, cbcl-auth-shell-enrollment,
+     cbcl-auth-shell-rate-limiter, cbcl-auth-shell-session-token,
+     cbcl-auth-shell-http-handler."))
+
+(meta task-boundary-enforcement
+  (description
+    "Implement compile-time enforcement of the purity-boundary dependency
+     rule (Section 7 Enforcement): no module in crypto_core may import
+     from auth_shell or from inet/file/mnesia/OTP networking. Use rebar3
+     xref with a custom analysis step (scripts/check-boundary.escript)
+     that fails the build if any crypto_core.* module references an
+     effectful module or forbidden OTP app. Wire the check into CI.")
+  (acceptance
+    "`rebar3 xref` + the boundary check script pass on a clean tree.
+     A deliberately-introduced violation (e.g. importing mnesia into
+     cbcl-crypto-ed25519) causes the check to fail with a clear error
+     naming the offending module and symbol. CI configuration documented."))
+
+; --- Pure crypto core ---
+
+(meta task-core-ed25519
+  (description
+    "Implement cbcl-crypto-ed25519 (CON-001, REQ-001, REQ-009). Provide
+     keygen/1 (seed → {PublicKey, PrivateKey}), sign/2, verify/3. Back with
+     enacl's sign_seed_keypair, sign_detached, sign_verify_detached. Public
+     API: pure functions, no I/O, deterministic given seed. Return false
+     from verify/3 on malformed inputs (never throw).")
+  (acceptance
+    "Module implements the three CON-001 functions with the stated
+     pre/post-conditions and error model. Constant-time verify documented.
+     No I/O — verified by boundary check."))
+
+(meta task-core-bip39
+  (description
+    "Implement cbcl-crypto-bip39 (REQ-002). Encode 33 bits of entropy
+     (three 11-bit word indices) to a 3-word phrase from the BIP39 English
+     wordlist; decode a phrase to word indices; validate all words are in
+     the wordlist. No checksum (per spec: not applicable for 3-word phrases).
+     Ship priv/bip39-english.txt and load at module init.")
+  (acceptance
+    "encode/decode are a round-trip bijection for all valid inputs.
+     Invalid words return a structured error. Wordlist has 2048 entries
+     and matches the published BIP-0039 English list SHA-256."))
+
+(meta task-core-aead
+  (description
+    "Implement cbcl-crypto-aead — ChaCha20-Poly1305 encrypt/decrypt wrapper
+     over enacl:aead_chacha20poly1305_ietf_{encrypt,decrypt}. Used for the
+     enrollment payload and enrollment ack (CON-003 confirm step). Ensure
+     AAD is mandatory; nonce is caller-supplied 12 bytes; return
+     {error, payload_tampered} on authentication failure.")
+  (acceptance
+    "Encrypt/decrypt roundtrip holds for arbitrary plaintext/AAD/nonce.
+     Decryption with a modified ciphertext, AAD, or nonce returns
+     payload_tampered. No panics on malformed input."))
+
+(meta task-core-spake2
+  (description
+    "Implement cbcl-crypto-spake2 (REQ-005, NFR-002) — the SPAKE2 state
+     machine on Ristretto255. Covers both initiator (agent) and responder
+     (router) roles. Includes: password derivation via HKDF-SHA256 with
+     the spec's salt/info strings; scalar w = int(w_bytes) mod L; fixed
+     group generators M and N per RFC 9382; msg_A/msg_B construction;
+     transcript hashing with RFC 9382 length-prefix framing over
+     lv(idA)|lv(idB)|lv(msg_A)|lv(msg_B)|lv(K_spake2)|lv(w_bytes); session
+     key K = HKDF-SHA256(transcript, salt='', info='cbcl-session-key-v1', 32);
+     MAC_A/MAC_B with the exact label strings from the spec; constant-time
+     MAC comparison. Pure — no I/O, all randomness injected by the shell.")
+  (acceptance
+    "Handshake completes with matching K for honest parties.
+     Wrong-password case fails at MAC verify with no K leak.
+     Transcript binds AgentId (idA) so substitution is detected.
+     Constant-time comparison used for MAC verification.
+     Property tests cover scalar arithmetic, transcript framing, and
+     initiator/responder symmetry."))
+
+(meta task-core-challenge-msg
+  (description
+    "Implement cbcl-crypto-challenge (REQ-008, REQ-009). Builds the exact
+     signed-message bytes for post-enrollment auth: nonce || timestamp_bytes
+     || agent_id_bytes (timestamp as 8-byte big-endian unix seconds;
+     agent_id as UTF-8 bytes). Also builds the proof-of-possession message
+     for enrollment: 'cbcl-enrollment-pop' || agent_id_bytes || SHA256(K).
+     Pure byte construction only.")
+  (acceptance
+    "Message bytes match spec exactly for a golden vector
+     (documented in the module). Round-trip serialise/parse tested."))
+
+(meta task-core-subkeys-macs
+  (description
+    "Implement three related pure modules (REQ-012, REQ-014):
+     cbcl-crypto-subkeys — HKDF-SHA256 derivation of k_mnemonic and k_audit
+     from server_secret with domain-separated versioned info strings;
+     cbcl-crypto-mnemonic-hmac — HMAC-SHA256(k_mnemonic, entropy) for
+     mnemonic identity in the pending-enrollment store;
+     cbcl-crypto-audit-mac — HMAC-SHA256(k_audit, prev_entry_mac || entry_bytes)
+     for the audit chain. All three are pure — subkey rotation is driven
+     by the shell.")
+  (acceptance
+    "HKDF outputs match an RFC 5869 test vector.
+     Audit chain: verify/N returns true for a well-formed chain and false
+     for any single-entry tamper.
+     Domain separation confirmed — k_mnemonic and k_audit differ for
+     identical input server_secret."))
+
+; --- Infrastructure ---
+
+(meta task-server-secret
+  (description
+    "Implement server_secret lifecycle (REQ-014, TEST-055..057). On first
+     start: generate 32 CSPRNG bytes, persist to the configured secret
+     store (default: priv/server-secret.bin with 0600 permissions; pluggable
+     for HSM/Vault later). On restart: load existing secret; NEVER regenerate
+     if the file is missing — refuse to start with a clear error. Expose a
+     gen_server (or similar) that hands out k_mnemonic and k_audit via
+     cbcl-crypto-subkeys at startup, then scrubs server_secret from its
+     state so that only the derived subkeys remain in memory.")
+  (acceptance
+    "TEST-055: first start generates and persists.
+     TEST-056: restart reuses the same secret (derived subkeys identical).
+     TEST-057: deletion/corruption of the file causes startup to fail with
+     a clear error code; no silent regeneration.
+     File mode is 0600 and secret is zeroised after subkey derivation."))
+
+(meta task-router-keypair
+  (description
+    "Implement router Ed25519 keypair lifecycle (REQ-015, TEST-058, TEST-059).
+     Generate on first init via cbcl-crypto-ed25519:keygen/1 with entropy
+     from cbcl-auth-shell-entropy; persist the private half to the secret
+     store (file mode 0600 or configured backend) and the public half for
+     clients to fetch. Provide accessors for signing (JWT issuance) and
+     for publishing the public key.")
+  (acceptance
+    "First start generates and persists router keypair.
+     Restart loads the same key — public key unchanged.
+     EnrollmentAck contains router_public_key (TEST-058).
+     JWT signed with router_private_key verifies under router_public_key
+     (TEST-059)."))
+
+; --- Effectful shell ---
+
+(meta task-shell-entropy-clock
+  (description
+    "Implement cbcl-auth-shell-entropy (CSPRNG wrapper over
+     crypto:strong_rand_bytes/1) and cbcl-auth-shell-clock (monotonic +
+     wall-clock accessors). These are the only permitted sources of
+     non-determinism for the shell layer and exist so that tests can
+     inject fixtures. Both modules MUST NOT be imported by crypto_core.*.")
+  (acceptance
+    "strong_rand_bytes/1 wrapper passes a minimal entropy sanity check
+     (chi-square on 1 MB of output is above the critical value for
+     95% confidence). Clock module exposes now_millis/0 and
+     monotonic_millis/0 with a test override hook."))
+
+(meta task-shell-mnemonic-store
+  (description
+    "Implement cbcl-auth-shell-mnemonic-store (CON-002; REQ-002..004,
+     REQ-011). Mnesia table keyed by mnemonic_hmac with fields agent_id,
+     status (pending|consumed|revoked), issued_at, expires_at, issuer_admin_id.
+     issue/3 writes a new pending entry; precheck/2 is advisory (no state
+     change); consume/2 performs an atomic CAS transition
+     pending → consumed (using mnesia:transaction with read + conditional
+     write) — only the winner sees {ok, consumed}, losers see
+     mnemonic_consumed. revoke/1 transitions all pending entries for an
+     agent to 'revoked'. Every mutation writes an audit log entry BEFORE
+     returning. TTL enforcement: expired entries are rejected by precheck
+     and consume; a periodic sweeper purges them but consume's own
+     transaction is the authoritative expiry check.")
+  (acceptance
+    "TEST-006 one-time-use: consume twice — second call returns
+     mnemonic_consumed.
+     TEST-007 concurrent race: N concurrent consume/2 on the same entry —
+     exactly one succeeds.
+     TEST-008 expiry: consume after TTL returns mnemonic_expired.
+     Audit log entry written before ok is returned (verified by ordering
+     test with a delayed sink)."))
+
+(meta task-shell-registry
+  (description
+    "Implement cbcl-auth-shell-registry (CON-004; REQ-007, REQ-010, REQ-011,
+     REQ-012). Mnesia table keyed by agent_id with public_key, enrolled_at,
+     status (active|revoked), capabilities, enrolled_by. ETS cache for
+     sub-millisecond lookups (NFR-003). register/3 is atomic (rejects if
+     active entry exists unless rotation flag set); revoke/2 transitions
+     to 'revoked' and invalidates the ETS cache entry within 1 second
+     (NFR-008). Every mutation audit-logged before returning.")
+  (acceptance
+    "TEST-019 successful registration.
+     TEST-020 duplicate rejected.
+     TEST-021 concurrent registration race — exactly one winner.
+     TEST-032/033 revoked lookup returns agent_revoked; propagation
+     latency ≤ 1s (NFR-008).
+     TEST-062 lookup ≤ 10ms p99 at 100k entries (NFR-003)."))
+
+(meta task-shell-challenge-store
+  (description
+    "Implement cbcl-auth-shell-challenge-store (CON-005; REQ-008). Storage
+     keyed by challenge_id (UUIDv4); value is {agent_id, nonce, expires_at}.
+     issue/1 generates UUIDv4 id and 32-byte CSPRNG nonce; stores with TTL.
+     consume/1 atomically deletes and returns the entry (single-use). ETS
+     or Mnesia dirty table — whichever meets the NFR-001 latency budget.
+     A sweeper purges expired challenges but consume enforces expiry
+     transactionally.")
+  (acceptance
+    "TEST-022 fresh challenge accepted once.
+     TEST-023 replay rejected — second consume returns challenge_not_found.
+     TEST-024 expired challenge rejected.
+     TEST-042 nonce uniqueness (property): 1e6 issued — no collisions."))
+
+(meta task-shell-audit-log
+  (description
+    "Implement cbcl-auth-shell-audit-log (REQ-012). Append-only durable
+     log with HMAC chaining: entry_mac = HMAC(k_audit, prev_entry_mac ||
+     serialised_entry). Serialisation is a canonical, stable encoding of
+     {seq, timestamp, event_type, fields}. On each append, fsync before
+     returning ok. verify_chain/0 walks the log and returns {ok, last_mac}
+     or {error, {tamper_at, Seq}}.")
+  (acceptance
+    "TEST-044 chain integrity property: randomly mutate any byte at any
+     offset in any entry, verify_chain detects the first tampered entry.
+     TEST-045 completeness: every state-changing operation
+     (issue/consume/register/revoke/rotate/auth-fail) produces exactly one
+     audit entry.
+     TEST-046 durability: SIGKILL the router mid-append, replay shows the
+     last entry either fully present or fully absent (no torn writes)."))
+
+(meta task-shell-enrollment-session
+  (description
+    "Implement cbcl-auth-shell-enrollment (CON-003; REQ-005, REQ-006, REQ-007).
+     Orchestrates the SPAKE2 WebSocket handshake per CON-006 frame protocol:
+     Frame 1 spake2_init → precheck mnemonic (advisory), start SPAKE2
+     responder, send Frame 2 spake2_resp.
+     Frame 3 agent_confirm → verify MAC_A, atomically consume/2 the
+     mnemonic, send Frame 4 router_confirm.
+     Frame 5 enroll_payload → AEAD decrypt, validate timestamp ±60s,
+     verify proof_of_possession (Ed25519.sign(sk, 'cbcl-enrollment-pop' ||
+     agent_id || SHA256(K))), call registry:register/3, send Frame 6
+     enroll_ack (AEAD over {agent_id, enrolled_at, router_public_key}).
+     Enforce 10s idle timeout; close code 1002 on malformed/out-of-order
+     frame; error frame with code from the REQ-003..007 error-model table
+     before close 1000. Session state lives only for the socket lifetime —
+     scrub K on close.")
+  (acceptance
+    "TEST-009..013: SPAKE2 handshake examples + adversarial
+     (wrong-password, replay, agent_id substitution).
+     TEST-014..018: AEAD tamper, stale payload, PoP missing, PoP with
+     intercepted phrase (ADR-007 trust boundary — attacker's own key
+     registers and legitimate agent gets MNEMONIC_CONSUMED; alert path
+     verified).
+     Session K is zeroised on close (verified by erts heap snapshot or
+     explicit scrubber call).
+     10s inactivity timeout closes the socket."))
+
+(meta task-shell-rate-limiter
+  (description
+    "Implement cbcl-auth-shell-rate-limiter (NFR-005; TEST-038..041).
+     Three scopes:
+     per-agent enrollment failures (5 per 10 min → 15-min cooldown);
+     per-admin issue_mnemonic (configurable, default 20 per hour);
+     system-wide enrollment failures (101 per minute → reject all new
+     enrollment WebSocket upgrades until window closes).
+     Sliding-window counters in ETS.
+     Integrates with enrollment-session and admin-apis tasks via a
+     check_and_bump/2 call.")
+  (acceptance
+    "TEST-038 per-agent trigger at 5.
+     TEST-039 cooldown blocks reissue for 15 min.
+     TEST-040 system-wide trigger at 101/min.
+     TEST-041 per-admin limit enforced.
+     Counter rollover at window boundary verified."))
+
+(meta task-shell-session-token
+  (description
+    "Implement cbcl-auth-shell-session-token (NFR-007, CON-006 POST /verify
+     response). Issues an EdDSA JWT (RFC 8037) signed by router_private_key
+     with claims sub=agent_id, exp=now+TTL, jti=UUIDv4, iat=now,
+     iss='cbcl-router'. TTL configurable (default 1 hour). Also implements
+     verify/1 (used by downstream handlers) and revoke_by_jti/1 +
+     revoke_all_for_agent/1 (REQ-010a). Revocation list kept in ETS with
+     TTL-pruning equal to max(token_TTL).")
+  (acceptance
+    "JWT header alg=EdDSA, kid=router_public_key_hash.
+     TEST-043 expired token rejected.
+     TEST-034 session token invalidated after agent revocation within
+     1 second (NFR-008 propagation).
+     TEST-037 tokens issued under old key rejected after rotation (kid
+     mismatch or revoke_all_for_agent call)."))
+
+; --- HTTP layer ---
+
+(meta task-http-endpoints
+  (description
+    "Implement the four CON-006 endpoints as cowboy handlers in
+     cbcl-auth-shell-http-handler plus a WebSocket handler for enrollment:
+     GET /auth/v1/challenge?agent_id=... → challenge-store:issue.
+     POST /auth/v1/verify — enforce pre-conditions IN THE EXACT ORDER in
+       the spec: consume(challenge_id) first; bind agent_id from challenge
+       record; timestamp ±30s; lookup with bound agent_id; Ed25519.verify;
+       issue JWT. Never let the POST-body agent_id override the
+       challenge-bound agent_id.
+     GET /auth/v1/router-pubkey → returns hex(router_public_key).
+     GET /auth/v1/enroll/initiate → WebSocket upgrade; delegate to
+       shell-enrollment-session for frame handling.
+     Wire all four into the cowboy dispatch table in cbcl-router-sup or
+     the router-app startup path.")
+  (acceptance
+    "TEST-022..031, TEST-025 (agent_id substitution caught), TEST-043
+     session token expired.
+     Integration test: full challenge→verify cycle issues a valid JWT.
+     Pre-condition ordering verified by a white-box test that mutates
+     one field at a time and confirms the exact error code returned
+     matches the spec's model."))
+
+; --- Admin + capability ---
+
+(meta task-bootstrap-admin
+  (description
+    "Implement CBCL_ADMIN_PUBKEY bootstrap flow (REQ-013, ADR-008,
+     TEST-047..051). At router start: read the env var; decode hex to 32
+     bytes; upsert a registry entry {agent_id='bootstrap-admin',
+     public_key=<env>, capabilities=['admin'], status='active',
+     enrolled_by='system'}. If env var missing or malformed, refuse to
+     start with a clear log line. Re-register on every restart (idempotent).
+     revoke('bootstrap-admin') returns BOOTSTRAP_ADMIN_IRREVOCABLE at
+     runtime — only removing the env var + restart demotes the bootstrap
+     admin.")
+  (acceptance
+    "TEST-047 starts with env var set.
+     TEST-048 refuses to start without it.
+     TEST-049 restart re-registers the same entry.
+     TEST-050 bootstrap-admin can call issue_mnemonic.
+     TEST-051 revoke returns BOOTSTRAP_ADMIN_IRREVOCABLE."))
+
+(meta task-capability-enforcement
+  (description
+    "Implement capability enforcement for admin APIs (REQ-016,
+     TEST-052..054). Every admin endpoint requires a session token whose
+     subject has the 'admin' capability in the current registry entry.
+     Capabilities are read fresh from the registry on EVERY request — a
+     downgraded admin loses capability on the next call even if their
+     session token is still valid (TEST-054). Integrates with
+     shell-session-token + shell-registry.")
+  (acceptance
+    "TEST-052 admin-capability agent issues mnemonic.
+     TEST-053 non-admin returns 403.
+     TEST-054 downgraded admin's next call returns 403 despite valid JWT.
+     Capabilities never cached in the JWT — always registry-read."))
+
+(meta task-admin-apis
+  (description
+    "Implement the admin HTTP APIs needed for the enrollment flow:
+     POST /admin/v1/mnemonic  — issue_mnemonic(agent_id, ttl, rotation?);
+       returns {mnemonic: [w1, w2, w3], expires_at}.
+     POST /admin/v1/revoke    — revoke(agent_id); transitions registry +
+       invalidates session tokens.
+     GET  /admin/v1/agents    — list(opts); returns registry entries.
+     All gated on capability-enforcement. All audit-logged. issue_mnemonic
+     flows through shell-mnemonic-store and shell-rate-limiter
+     (per-admin limit).")
+  (acceptance
+    "End-to-end test: bootstrap-admin → POST /admin/v1/mnemonic returns
+     a 3-word phrase → phrase successfully enrolls via WebSocket → agent
+     authenticates at POST /auth/v1/verify.
+     Revoke flow invalidates both registry entry and any live session token."))
+
+; --- Observability ---
+
+(meta task-observability
+  (description
+    "Implement OBS-001..005. Structured log events via logger macros with
+     the exact event names and fields in the spec. Prometheus metrics via
+     the prometheus app:
+     - counter enrollment_attempts_total{outcome, error_code}
+     - histogram enrollment_duration_ms
+     - counter auth_attempts_total{outcome, error_code}
+     - counter revocations_total
+     - histogram auth_verification_duration_ms
+     - gauge revocation_propagation_latency_ms
+     - histogram registry_lookup_duration_ms
+     - gauge registry_active_agents_total
+     - gauge registry_revoked_agents_total
+     Expose at GET /metrics (existing health handler stays separate).
+     Verify NEVER-LOGGED invariants: private keys and mnemonic values
+     never appear in logs — enforce via a log filter + grep test.")
+  (acceptance
+    "All events + metrics in OBS-001..005 emit with the correct names
+     and fields. Grep test: after running a full enrollment+auth+revoke
+     end-to-end, the log corpus contains no 64-hex private-key pattern
+     and no 3-word-phrase pattern from the BIP39 wordlist.
+     /metrics endpoint returns prometheus exposition format.
+     NFR-001 and NFR-002 histograms have observable data after traffic."))
+
+; --- Verification ---
+
+(meta task-tests-crypto-core
+  (description
+    "Implement TEST-001..005, TEST-031, TEST-042 — all property-based and
+     mutation-tested. Use proper for properties. Use muzz or equivalent
+     for mutation testing against crypto_core modules; required kill rate
+     ≥ 90% per Testing Strategy. Covers: Ed25519 public key validity,
+     keypair uniqueness, BIP39 roundtrip, BIP39 wordlist membership,
+     entropy statistical distribution, Ed25519 forgery infeasibility,
+     challenge nonce collision probability.")
+  (acceptance
+    "All listed TEST-### cases pass via `rebar3 proper`.
+     Mutation kill rate ≥ 90% on crypto_core.* modules, reported in the
+     test output. Surviving mutants are listed and triaged (each either
+     killed or documented as intentional)."))
+
+(meta task-tests-enrollment-path
+  (description
+    "Implement TEST-006..021 — mnemonic lifecycle, SPAKE2 handshake
+     including adversarial cases (TEST-010, TEST-011, TEST-012, TEST-013,
+     TEST-016, TEST-017), AEAD enrollment payload (TEST-014, TEST-015),
+     proof-of-possession (TEST-018), registration incl. concurrency
+     (TEST-019, TEST-020, TEST-021). Integration-level — spin up the
+     router in a test harness with a WebSocket client that plays both
+     sides of the SPAKE2 exchange.")
+  (acceptance
+    "All 16 test cases pass. Concurrency tests use N ≥ 50 parallel
+     clients and verify exactly one winner. Adversarial tests assert the
+     SPECIFIC error code from the spec, not just a generic failure."))
+
+(meta task-tests-auth-path
+  (description
+    "Implement TEST-022..034, TEST-043 — challenge store, signature
+     verification, revocation behaviour, session-token expiry. Critical:
+     TEST-025 verifies that POST body agent_id CANNOT override the
+     challenge-bound agent_id. TEST-031 forgery infeasibility is a
+     negative property test — 1e5 random signatures rejected.")
+  (acceptance
+    "All listed TEST-### cases pass. Ordering test verifies CON-006
+     POST /verify pre-conditions are evaluated in the specified order."))
+
+(meta task-tests-rotation-rate-admin
+  (description
+    "Implement TEST-035..041, TEST-047..054 — key rotation end-to-end,
+     rate limiting (per-agent, per-admin, system-wide), bootstrap admin
+     lifecycle, capability enforcement (downgrade propagation on next call).")
+  (acceptance
+    "All 15 test cases pass. Rate-limit tests verify both trigger
+     (failure-at-threshold) and recovery (success after window slides).
+     Capability downgrade test uses a stopwatch to verify < 1 next-call
+     latency for capability loss."))
+
+(meta task-tests-server-secret-router-keypair
+  (description
+    "Implement TEST-055..059 — server_secret persistence + refusal to
+     start without it, router keypair persistence, router public key in
+     enrollment ack, and session JWT verifiable with router public key.")
+  (acceptance
+    "All 5 test cases pass. Test TEST-057 explicitly exercises the
+     refuse-to-start path via an empty secret store."))
+
+(meta task-tests-audit-log
+  (description
+    "Implement TEST-044..046 — audit log chain HMAC integrity,
+     completeness (every state-changing op has an entry), crash durability.
+     Crash test uses SIGKILL on the router mid-append and verifies no
+     torn-write entry exists after restart.")
+  (acceptance
+    "All 3 test cases pass. Chain-integrity property runs 10k random
+     tamper rounds."))
+
+(meta task-tests-fuzzing
+  (description
+    "Implement fuzz targets for BIP39 decoder and SPAKE2 message parser
+     (per Testing Strategy — required for Tier 1 pure-core modules).
+     Use proper_gen or erlfuzz with instrumented targets; run for
+     ≥ 30 minutes in CI. Crashes, infinite loops, or memory blowups are
+     defects.")
+  (acceptance
+    "Fuzz campaigns run to completion without finding crash, hang, or
+     allocation spike. Corpus preserved as a test fixture. CI runs a
+     shorter smoke campaign on every PR."))
+
+(meta task-tests-nfr-performance
+  (description
+    "Implement TEST-060..062 — NFR benchmarks. TEST-060 auth verification
+     throughput (target: ≥ 500 req/s single node, p99 ≤ 20ms). TEST-061
+     SPAKE2 handshake latency (p99 ≤ 150ms NFR-002). TEST-062 registry
+     lookup at 100k entries (p99 ≤ 10ms NFR-003). Use a load generator
+     (e.g., bombardier or a handwritten LFE client) and the observability
+     histograms to cross-check.")
+  (acceptance
+    "All three NFRs met on the target hardware profile (documented in
+     the test README). Results attached to the quality gate report."))
+
+(meta task-tests-integration-e2e
+  (description
+    "Implement the full end-to-end happy path as a single integration test:
+     router starts → bootstrap-admin registered → admin issues mnemonic
+     → agent completes SPAKE2 enrollment via WebSocket → agent fetches
+     challenge → agent signs and POSTs /verify → receives JWT →
+     admin revokes agent → next auth attempt rejected within 1s →
+     audit log verifies clean chain end-to-end.")
+  (acceptance
+    "Test runs green in CI. No mocks — real router process, real
+     Mnesia, real WebSocket. Total wall time ≤ 30s."))
+
+; --- Gates ---
+
+(meta task-phase3-tier1-review
+  (description
+    "Tier 1 adversarial review of the implementation and test suite. Per
+     USDD Constitutional Principle 12, this is conducted by the security
+     agent STARTING FROM A CLEAN CONTEXT — only the spec, the code, and
+     the test output. Reviewer mandate: find defects, not validate.
+     Explicit finding required for each module in Section 7 and every test
+     group. S1/S2 findings block the Phase 3 gate. Human domain-expert
+     sign-off required on the final review report.")
+  (acceptance
+    "Review report exists with per-module and per-test-group findings.
+     All S1/S2 findings resolved and re-reviewed in a separate session.
+     Human domain-expert (cryptographer) sign-off recorded in the plan
+     as (given human-expert-signed-off-phase3)."))
+
+(meta task-phase3-quality-gate
+  (description
+    "Close out Phase 3. Verify: all TEST-### cases pass on a clean build;
+     mutation kill rate ≥ 90% on crypto_core.* reported; fuzz corpus has
+     no unresolved crashes; NFR benchmarks attached; boundary-enforcement
+     xref is clean on main; OBS metrics emitting in a smoke run; Tier 1
+     review report resolved; human expert sign-off recorded. Produce the
+     Phase 3 gate report.")
+  (acceptance
+    "Gate report exists. All eight criteria above are checked with
+     attached evidence (test logs, mutation report, fuzz summary, bench
+     numbers, xref output, review report, sign-off line).
+     Security agent asserts (given phase3-gate-passed).
+     Plan status transitions to 'completed'."))
+
+; =============================================================================
+; DEPENDENCY FACTS
+; =============================================================================
+
+; Phase 3 starts only after Phase 1/2 gate closed.
+; `phase2-gate-passed` is NOT given here — it must be asserted by the
+; security agent (e.g. `hence task assert '(given phase2-gate-passed)'`)
+; after the Phase 2 quality gate in plans/crypto-agent-auth.spl closes.
+
+(given no-deps-phase2-gate)  ; internal marker for the first readiness rule
+
+; =============================================================================
+; READINESS RULES
+; =============================================================================
+
+; --- Foundation ---
+
+(normally r-ready-deps-and-layout
+  (and task-deps-and-layout phase2-gate-passed)
+  ready-deps-and-layout)
+
+(normally r-ready-boundary-enforcement
+  (and task-boundary-enforcement completed-deps-and-layout)
+  ready-boundary-enforcement)
+
+; --- Pure crypto core (parallel after boundary-enforcement) ---
+
+(normally r-ready-core-ed25519
+  (and task-core-ed25519 completed-boundary-enforcement)
+  ready-core-ed25519)
+
+(normally r-ready-core-bip39
+  (and task-core-bip39 completed-boundary-enforcement)
+  ready-core-bip39)
+
+(normally r-ready-core-aead
+  (and task-core-aead completed-boundary-enforcement)
+  ready-core-aead)
+
+(normally r-ready-core-spake2
+  (and task-core-spake2 completed-boundary-enforcement)
+  ready-core-spake2)
+
+(normally r-ready-core-subkeys-macs
+  (and task-core-subkeys-macs completed-boundary-enforcement)
+  ready-core-subkeys-macs)
+
+(normally r-ready-core-challenge-msg
+  (and task-core-challenge-msg completed-core-ed25519)
+  ready-core-challenge-msg)
+
+; --- Infrastructure ---
+
+(normally r-ready-server-secret
+  (and task-server-secret completed-core-subkeys-macs)
+  ready-server-secret)
+
+(normally r-ready-router-keypair
+  (and task-router-keypair completed-core-ed25519)
+  ready-router-keypair)
+
+; --- Effectful shell ---
+
+(normally r-ready-shell-entropy-clock
+  (and task-shell-entropy-clock completed-deps-and-layout)
+  ready-shell-entropy-clock)
+
+(normally r-ready-shell-mnemonic-store
+  (and task-shell-mnemonic-store
+       completed-core-bip39
+       completed-core-subkeys-macs
+       completed-server-secret
+       completed-shell-entropy-clock)
+  ready-shell-mnemonic-store)
+
+(normally r-ready-shell-registry
+  (and task-shell-registry completed-shell-entropy-clock)
+  ready-shell-registry)
+
+(normally r-ready-shell-challenge-store
+  (and task-shell-challenge-store completed-shell-entropy-clock)
+  ready-shell-challenge-store)
+
+(normally r-ready-shell-audit-log
+  (and task-shell-audit-log
+       completed-core-subkeys-macs
+       completed-server-secret)
+  ready-shell-audit-log)
+
+(normally r-ready-shell-enrollment-session
+  (and task-shell-enrollment-session
+       completed-core-spake2
+       completed-core-aead
+       completed-core-bip39
+       completed-shell-mnemonic-store
+       completed-shell-registry
+       completed-shell-audit-log)
+  ready-shell-enrollment-session)
+
+(normally r-ready-shell-rate-limiter
+  (and task-shell-rate-limiter completed-shell-entropy-clock)
+  ready-shell-rate-limiter)
+
+(normally r-ready-shell-session-token
+  (and task-shell-session-token completed-router-keypair)
+  ready-shell-session-token)
+
+; --- HTTP layer ---
+
+(normally r-ready-http-endpoints
+  (and task-http-endpoints
+       completed-core-challenge-msg
+       completed-shell-enrollment-session
+       completed-shell-challenge-store
+       completed-shell-registry
+       completed-shell-session-token
+       completed-shell-rate-limiter)
+  ready-http-endpoints)
+
+; --- Admin + capability ---
+
+(normally r-ready-bootstrap-admin
+  (and task-bootstrap-admin
+       completed-shell-registry
+       completed-shell-audit-log)
+  ready-bootstrap-admin)
+
+(normally r-ready-capability-enforcement
+  (and task-capability-enforcement
+       completed-shell-session-token
+       completed-shell-registry)
+  ready-capability-enforcement)
+
+(normally r-ready-admin-apis
+  (and task-admin-apis
+       completed-capability-enforcement
+       completed-shell-mnemonic-store
+       completed-bootstrap-admin
+       completed-http-endpoints)
+  ready-admin-apis)
+
+; --- Observability ---
+
+(normally r-ready-observability
+  (and task-observability
+       completed-http-endpoints
+       completed-shell-audit-log)
+  ready-observability)
+
+; --- Verification ---
+
+(normally r-ready-tests-crypto-core
+  (and task-tests-crypto-core
+       completed-core-ed25519
+       completed-core-bip39
+       completed-core-aead
+       completed-core-spake2
+       completed-core-challenge-msg
+       completed-core-subkeys-macs)
+  ready-tests-crypto-core)
+
+(normally r-ready-tests-enrollment-path
+  (and task-tests-enrollment-path
+       completed-shell-enrollment-session
+       completed-shell-mnemonic-store
+       completed-shell-registry)
+  ready-tests-enrollment-path)
+
+(normally r-ready-tests-auth-path
+  (and task-tests-auth-path
+       completed-http-endpoints
+       completed-shell-session-token
+       completed-shell-challenge-store)
+  ready-tests-auth-path)
+
+(normally r-ready-tests-rotation-rate-admin
+  (and task-tests-rotation-rate-admin
+       completed-shell-rate-limiter
+       completed-bootstrap-admin
+       completed-capability-enforcement
+       completed-admin-apis)
+  ready-tests-rotation-rate-admin)
+
+(normally r-ready-tests-server-secret-router-keypair
+  (and task-tests-server-secret-router-keypair
+       completed-server-secret
+       completed-router-keypair)
+  ready-tests-server-secret-router-keypair)
+
+(normally r-ready-tests-audit-log
+  (and task-tests-audit-log completed-shell-audit-log)
+  ready-tests-audit-log)
+
+(normally r-ready-tests-fuzzing
+  (and task-tests-fuzzing
+       completed-core-bip39
+       completed-core-spake2)
+  ready-tests-fuzzing)
+
+(normally r-ready-tests-nfr-performance
+  (and task-tests-nfr-performance
+       completed-http-endpoints
+       completed-observability)
+  ready-tests-nfr-performance)
+
+(normally r-ready-tests-integration-e2e
+  (and task-tests-integration-e2e
+       completed-http-endpoints
+       completed-admin-apis
+       completed-bootstrap-admin
+       completed-observability)
+  ready-tests-integration-e2e)
+
+; --- Gates ---
+
+(normally r-ready-phase3-tier1-review
+  (and task-phase3-tier1-review
+       completed-observability
+       completed-admin-apis
+       completed-tests-integration-e2e
+       tier1-security-sensitive)
+  ready-phase3-tier1-review)
+
+(normally r-ready-phase3-quality-gate
+  (and task-phase3-quality-gate
+       completed-phase3-tier1-review
+       completed-tests-crypto-core
+       completed-tests-enrollment-path
+       completed-tests-auth-path
+       completed-tests-rotation-rate-admin
+       completed-tests-server-secret-router-keypair
+       completed-tests-audit-log
+       completed-tests-fuzzing
+       completed-tests-nfr-performance)
+  ready-phase3-quality-gate)
+
+; =============================================================================
+; ASSIGNMENT RULES
+; Default: claude. Tier 1 review and final gate also fall to security
+; (preferred over claude via the superiority block below).
+; =============================================================================
+
+; --- Foundation ---
+(normally r-assign-deps-and-layout-claude          (and ready-deps-and-layout           agent-claude-available)   assign-to-deps-and-layout-claude)
+(normally r-assign-boundary-enforcement-claude     (and ready-boundary-enforcement      agent-claude-available)   assign-to-boundary-enforcement-claude)
+
+; --- Pure crypto core ---
+(normally r-assign-core-ed25519-claude             (and ready-core-ed25519              agent-claude-available)   assign-to-core-ed25519-claude)
+(normally r-assign-core-bip39-claude               (and ready-core-bip39                agent-claude-available)   assign-to-core-bip39-claude)
+(normally r-assign-core-aead-claude                (and ready-core-aead                 agent-claude-available)   assign-to-core-aead-claude)
+(normally r-assign-core-spake2-claude              (and ready-core-spake2               agent-claude-available)   assign-to-core-spake2-claude)
+(normally r-assign-core-subkeys-macs-claude        (and ready-core-subkeys-macs         agent-claude-available)   assign-to-core-subkeys-macs-claude)
+(normally r-assign-core-challenge-msg-claude       (and ready-core-challenge-msg        agent-claude-available)   assign-to-core-challenge-msg-claude)
+
+; --- Infrastructure ---
+(normally r-assign-server-secret-claude            (and ready-server-secret             agent-claude-available)   assign-to-server-secret-claude)
+(normally r-assign-router-keypair-claude           (and ready-router-keypair            agent-claude-available)   assign-to-router-keypair-claude)
+
+; --- Effectful shell ---
+(normally r-assign-shell-entropy-clock-claude      (and ready-shell-entropy-clock       agent-claude-available)   assign-to-shell-entropy-clock-claude)
+(normally r-assign-shell-mnemonic-store-claude     (and ready-shell-mnemonic-store      agent-claude-available)   assign-to-shell-mnemonic-store-claude)
+(normally r-assign-shell-registry-claude           (and ready-shell-registry            agent-claude-available)   assign-to-shell-registry-claude)
+(normally r-assign-shell-challenge-store-claude    (and ready-shell-challenge-store     agent-claude-available)   assign-to-shell-challenge-store-claude)
+(normally r-assign-shell-audit-log-claude          (and ready-shell-audit-log           agent-claude-available)   assign-to-shell-audit-log-claude)
+(normally r-assign-shell-enrollment-session-claude (and ready-shell-enrollment-session  agent-claude-available)   assign-to-shell-enrollment-session-claude)
+(normally r-assign-shell-rate-limiter-claude       (and ready-shell-rate-limiter        agent-claude-available)   assign-to-shell-rate-limiter-claude)
+(normally r-assign-shell-session-token-claude      (and ready-shell-session-token       agent-claude-available)   assign-to-shell-session-token-claude)
+
+; --- HTTP layer ---
+(normally r-assign-http-endpoints-claude           (and ready-http-endpoints            agent-claude-available)   assign-to-http-endpoints-claude)
+
+; --- Admin + capability ---
+(normally r-assign-bootstrap-admin-claude          (and ready-bootstrap-admin           agent-claude-available)   assign-to-bootstrap-admin-claude)
+(normally r-assign-capability-enforcement-claude   (and ready-capability-enforcement    agent-claude-available)   assign-to-capability-enforcement-claude)
+(normally r-assign-admin-apis-claude               (and ready-admin-apis                agent-claude-available)   assign-to-admin-apis-claude)
+
+; --- Observability ---
+(normally r-assign-observability-claude            (and ready-observability             agent-claude-available)   assign-to-observability-claude)
+
+; --- Verification ---
+(normally r-assign-tests-crypto-core-claude                  (and ready-tests-crypto-core                  agent-claude-available)   assign-to-tests-crypto-core-claude)
+(normally r-assign-tests-enrollment-path-claude              (and ready-tests-enrollment-path              agent-claude-available)   assign-to-tests-enrollment-path-claude)
+(normally r-assign-tests-auth-path-claude                    (and ready-tests-auth-path                    agent-claude-available)   assign-to-tests-auth-path-claude)
+(normally r-assign-tests-rotation-rate-admin-claude          (and ready-tests-rotation-rate-admin          agent-claude-available)   assign-to-tests-rotation-rate-admin-claude)
+(normally r-assign-tests-server-secret-router-keypair-claude (and ready-tests-server-secret-router-keypair agent-claude-available)   assign-to-tests-server-secret-router-keypair-claude)
+(normally r-assign-tests-audit-log-claude                    (and ready-tests-audit-log                    agent-claude-available)   assign-to-tests-audit-log-claude)
+(normally r-assign-tests-fuzzing-claude                      (and ready-tests-fuzzing                      agent-claude-available)   assign-to-tests-fuzzing-claude)
+(normally r-assign-tests-nfr-performance-claude              (and ready-tests-nfr-performance              agent-claude-available)   assign-to-tests-nfr-performance-claude)
+(normally r-assign-tests-integration-e2e-claude              (and ready-tests-integration-e2e              agent-claude-available)   assign-to-tests-integration-e2e-claude)
+
+; --- Gates (security-led, claude fallback) ---
+(normally r-assign-phase3-tier1-review-security  (and ready-phase3-tier1-review  agent-security-available) assign-to-phase3-tier1-review-security)
+(normally r-assign-phase3-tier1-review-claude    (and ready-phase3-tier1-review  agent-claude-available)   assign-to-phase3-tier1-review-claude)
+(normally r-assign-phase3-quality-gate-security  (and ready-phase3-quality-gate  agent-security-available) assign-to-phase3-quality-gate-security)
+(normally r-assign-phase3-quality-gate-claude    (and ready-phase3-quality-gate  agent-claude-available)   assign-to-phase3-quality-gate-claude)
+
+; =============================================================================
+; SUPERIORITY — Tier 1 gates: security > claude (claude is fallback only).
+; =============================================================================
+
+(prefer r-assign-phase3-tier1-review-security               r-assign-phase3-tier1-review-claude)
+(prefer r-assign-phase3-quality-gate-security               r-assign-phase3-quality-gate-claude)
+
+; =============================================================================
+; RULE METADATA
+; =============================================================================
+
+(meta r-ready-deps-and-layout
+  (description "Phase 3 begins only after Phase 1/2 gate closes")
+  (justification "USDD sequencing: no implementation before design gate passes"))
+
+(meta r-ready-boundary-enforcement
+  (description "Install the pure/effectful linter before any module is written")
+  (justification "Catches violations at the moment they would be introduced, not in a later cleanup pass"))
+
+(meta r-ready-core-subkeys-macs
+  (description "Subkey + HMAC modules needed before server_secret and audit log")
+  (justification "server_secret derivation and audit-log chain both depend on cbcl-crypto-subkeys and cbcl-crypto-audit-mac"))
+
+(meta r-ready-shell-enrollment-session
+  (description "All SPAKE2 + AEAD + BIP39 primitives and the mnemonic/registry/audit stores must exist")
+  (justification "Enrollment session orchestrates the full stack — cannot be stubbed partially"))
+
+(meta r-ready-phase3-tier1-review
+  (description "Adversarial review starts only when observability and admin APIs land, so reviewers see the real operational surface")
+  (justification "Review of partial systems misses cross-cutting bugs; Constitutional Principle 12 requires complete-artifact review"))
+
+(meta r-ready-phase3-quality-gate
+  (description "Final gate requires every TEST group to be green plus Tier 1 review resolved")
+  (justification "Gate is the last chance to catch integration defects before the system is declared complete"))
+
+(meta r-assign-phase3-tier1-review-security
+  (description "Tier 1 adversarial review is security's exclusive responsibility")
+  (justification "USDD Tier 1 + Constitutional Principle 12: cryptography + auth core requires cross-model adversarial review conducted in a clean context"))
+
+(meta r-assign-phase3-quality-gate-security
+  (description "Phase 3 gate reviewed by security agent")
+  (justification "Tier 1: security must sign off before the system transitions to 'completed'"))
