@@ -3,26 +3,27 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 3,
-    "insertions": 15,
-    "deletions": 12,
+    "files_changed": 4,
+    "insertions": 239,
+    "deletions": 5,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe",
+      "apps/cbcl_router/src/cbcl-router-sup.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe"
     ],
     "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-shell-entropy-clock-changes",
-      "content": "Modified 3 files (+15, -12): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe",
+      "key": "task-shell-rate-limiter-changes",
+      "content": "Modified 4 files (+239, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/shell-entropy-clock-v1",
-  "evaluated_at": "2026-04-24T23:44:59Z",
+  "branch_name": "hence/shell-rate-limiter-v1",
+  "evaluated_at": "2026-04-24T23:53:06Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
