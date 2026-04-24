@@ -3,40 +3,26 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 17,
-    "insertions": 318,
-    "deletions": 8,
+    "files_changed": 3,
+    "insertions": 15,
+    "deletions": 12,
     "file_list": [
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe",
+      ".hence/context-manifest.json",
       "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-enrollment.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-http-handler.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-mnemonic-store.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-aead.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-bip39.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-challenge.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-ed25519.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-spake2.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe",
-      "rebar.config"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe"
     ],
-    "dirty_files": 1
+    "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-deps-and-layout-changes",
-      "content": "Modified 17 files (+318, -8): apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-enrollment.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe and 12 more",
+      "key": "task-shell-entropy-clock-changes",
+      "content": "Modified 3 files (+15, -12): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/deps-and-layout-v1",
-  "evaluated_at": "2026-04-24T23:43:39Z",
+  "branch_name": "hence/shell-entropy-clock-v1",
+  "evaluated_at": "2026-04-24T23:44:59Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
