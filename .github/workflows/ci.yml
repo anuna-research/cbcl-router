@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "hence/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  build:
+    name: compile · boundary-check · test
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Erlang/OTP + rebar3
+        uses: erlef/setup-beam@v1
+        with:
+          otp-version: "28.0"
+          rebar3-version: "3.23.0"
+
+      - name: Cache rebar3 build artefacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            _build
+            ~/.cache/rebar3
+          key: ${{ runner.os }}-rebar3-${{ hashFiles('rebar.config') }}
+          restore-keys: |
+            ${{ runner.os }}-rebar3-
+
+      - name: Fetch dependencies
+        run: rebar3 deps
+
+      # `rebar3 compile` triggers the post_hook which runs
+      # scripts/check-boundary.escript and fails if any crypto_core.*
+      # module calls auth_shell or a forbidden OTP module (SPEC-007 §7).
+      - name: Compile and enforce purity boundary
+        run: rebar3 compile
+
+      - name: Run unit tests
+        run: rebar3 eunit
