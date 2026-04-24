@@ -26,6 +26,14 @@
                         'period   10))
         (children
           (list
+            ;; Rate limiter: sliding-window ETS counters (NFR-005).
+            (map 'id       'cbcl-auth-shell-rate-limiter
+                 'start    (tuple 'cbcl-auth-shell-rate-limiter 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-rate-limiter))
+
             ;; Connected-agent registry: ETS-backed, tracks capabilities.
             (map 'id       'cbcl-agent-registry
                  'start    (tuple 'cbcl-agent-registry 'start_link (list))

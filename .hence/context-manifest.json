@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-entropy-clock",
+  "task_id": "shell-rate-limiter",
   "token_budget": 8000,
-  "tokens_used": 173,
+  "tokens_used": 253,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-entropy (CSPRNG wrapper over\n     crypto:strong_rand_bytes/1) and cbcl-auth-shell-clock (monotonic +\n     wall-clock accessors). These are the only permitted sources of\n     non-determinism for the shell layer and exist so that tests can\n     inject fixtures. Both modules MUST NOT be imported by crypto_core.*.",
-      "token_cost": 84,
+      "content": "Implement cbcl-auth-shell-rate-limiter (NFR-005; TEST-038..041).\n     Three scopes:\n     per-agent enrollment failures (5 per 10 min → 15-min cooldown)\n     per-admin issue_mnemonic (configurable, default 20 per hour)\n     system-wide enrollment failures (101 per minute → reject all new\n     enrollment WebSocket upgrades until window closes).\n     Sliding-window counters in ETS.\n     Integrates with enrollment-session and admin-apis tasks via a\n     check_and_bump/2 call.",
+      "token_cost": 120,
       "priority": "PlanMeta"
     },
     {
@@ -14,8 +14,14 @@
       "content": "Modified 17 files (+318, -8): apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-enrollment.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe and 12 more",
       "token_cost": 89,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-shell-entropy-clock-changes",
+      "content": "Modified 3 files (+15, -12): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe",
+      "token_cost": 44,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-24T23:43:44Z"
+  "constructed_at": "2026-04-24T23:45:04Z"
 }
