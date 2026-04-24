@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-rate-limiter",
+  "task_id": "boundary-enforcement",
   "token_budget": 8000,
-  "tokens_used": 253,
+  "tokens_used": 293,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-rate-limiter (NFR-005; TEST-038..041).\n     Three scopes:\n     per-agent enrollment failures (5 per 10 min → 15-min cooldown)\n     per-admin issue_mnemonic (configurable, default 20 per hour)\n     system-wide enrollment failures (101 per minute → reject all new\n     enrollment WebSocket upgrades until window closes).\n     Sliding-window counters in ETS.\n     Integrates with enrollment-session and admin-apis tasks via a\n     check_and_bump/2 call.",
-      "token_cost": 120,
+      "content": "Implement compile-time enforcement of the purity-boundary dependency\n     rule (Section 7 Enforcement): no module in crypto_core may import\n     from auth_shell or from inet/file/mnesia/OTP networking. Use rebar3\n     xref with a custom analysis step (scripts/check-boundary.escript)\n     that fails the build if any crypto_core.* module references an\n     effectful module or forbidden OTP app. Wire the check into CI.",
+      "token_cost": 104,
       "priority": "PlanMeta"
     },
     {
@@ -20,8 +20,14 @@
       "content": "Modified 3 files (+15, -12): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe",
       "token_cost": 44,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-shell-rate-limiter-changes",
+      "content": "Modified 4 files (+239, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe",
+      "token_cost": 56,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-24T23:45:04Z"
+  "constructed_at": "2026-04-24T23:53:11Z"
 }
