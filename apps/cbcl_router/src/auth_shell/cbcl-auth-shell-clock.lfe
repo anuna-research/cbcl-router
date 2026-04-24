@@ -10,9 +10,7 @@
     (now-ms 0)))
 
 (defun now-unix ()
-  ;; TODO: implement via erlang:system_time(second)
-  (error 'not_implemented))
+  (erlang:system_time 'second))
 
 (defun now-ms ()
-  ;; TODO: implement via erlang:system_time(millisecond)
-  (error 'not_implemented))
+  (erlang:system_time 'millisecond))
