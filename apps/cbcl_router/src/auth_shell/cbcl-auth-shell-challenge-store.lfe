@@ -92,8 +92,8 @@
   ;; RFC 4122 §4.4: byte 6 encodes version=4 (0100xxxx),
   ;; byte 8 encodes variant=10 (10xxxxxx).
   (let* ((raw (cbcl-auth-shell-entropy:generate 16))
-         (b6  (bor (band (binary:at raw 6) 16#0f) 16#40))
-         (b8  (bor (band (binary:at raw 8) 16#3f) 16#80)))
+         (b6  (bor (band (binary:at raw 6) #x0f) #x40))
+         (b8  (bor (band (binary:at raw 8) #x3f) #x80)))
     (erlang:iolist_to_binary
       (list (binary:part raw 0 6)
             (list b6)
@@ -113,7 +113,7 @@
   ;; Delete atomically (single-use), then check expiry.
   (case (ets:lookup 'cbcl_auth_challenges challenge-id)
     ((list (tuple _ agent-id nonce expires-at))
-     (begin
+     (progn
        (ets:delete 'cbcl_auth_challenges challenge-id)
        (if (> (cbcl-auth-shell-clock:now-ms) expires-at)
          (tuple 'error 'challenge_expired)

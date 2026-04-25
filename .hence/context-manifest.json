@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-challenge-store",
+  "task_id": "core-aead",
   "token_budget": 8000,
-  "tokens_used": 1250,
+  "tokens_used": 422,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-challenge-store (CON-005; REQ-008). Storage\n     keyed by challenge_id (UUIDv4)\n     issue/1 generates UUIDv4 id and 32-byte CSPRNG nonce\n     consume/1 atomically deletes and returns the entry (single-use). ETS\n     or Mnesia dirty table — whichever meets the NFR-001 latency budget.\n     A sweeper purges expired challenges but consume enforces expiry\n     transactionally.",
-      "token_cost": 100,
+      "content": "Implement cbcl-crypto-aead — ChaCha20-Poly1305 encrypt/decrypt wrapper\n     over enacl:aead_chacha20poly1305_ietf_{encrypt,decrypt}. Used for the\n     enrollment payload and enrollment ack (CON-003 confirm step). Ensure\n     AAD is mandatory\n     {error, payload_tampered} on authentication failure.",
+      "token_cost": 75,
       "priority": "PlanMeta"
     },
     {
@@ -41,11 +41,11 @@
     },
     {
       "source": "memory/episodic/task-shell-challenge-store-changes",
-      "content": "Modified 4 files (+166, -8): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe",
-      "token_cost": 100,
+      "content": "Modified 4 files (+234, -17): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe",
+      "token_cost": 58,
       "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T00:45:00Z"
+  "constructed_at": "2026-04-25T00:34:38Z"
 }
