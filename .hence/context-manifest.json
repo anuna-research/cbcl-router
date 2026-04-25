@@ -1,12 +1,12 @@
 {
-  "task_id": "core-subkeys-macs",
+  "task_id": "core-spake2",
   "token_budget": 8000,
-  "tokens_used": 1050,
+  "tokens_used": 448,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement three related pure modules (REQ-012, REQ-014):\n     cbcl-crypto-subkeys — HKDF-SHA256 derivation of k_mnemonic and k_audit\n     from server_secret with domain-separated versioned info strings\n     cbcl-crypto-mnemonic-hmac — HMAC-SHA256(k_mnemonic, entropy) for\n     mnemonic identity in the pending-enrollment store\n     cbcl-crypto-audit-mac — HMAC-SHA256(k_audit, prev_entry_mac || entry_bytes)\n     for the audit chain. All three are pure — subkey rotation is driven\n     by the shell.",
-      "token_cost": 126,
+      "content": "Implement cbcl-crypto-spake2 (REQ-005, NFR-002) — the SPAKE2 state\n     machine on Ristretto255. Covers both initiator (agent) and responder\n     (router) roles. Includes: password derivation via HKDF-SHA256 with\n     the spec's salt/info strings\n     group generators M and N per RFC 9382\n     transcript hashing with RFC 9382 length-prefix framing over\n     lv(idA)|lv(idB)|lv(msg_A)|lv(msg_B)|lv(K_spake2)|lv(w_bytes)\n     key K = HKDF-SHA256(transcript, salt='', info='cbcl-session-key-v1', 32)\n     MAC_A/MAC_B with the exact label strings from the spec\n     MAC comparison. Pure — no I/O, all randomness injected by the shell.",
+      "token_cost": 159,
       "priority": "PlanMeta"
     },
     {
@@ -32,8 +32,14 @@
       "content": "Modified 3 files (+157, -0): .github/workflows/ci.yml, rebar.config, scripts/check-boundary.escript",
       "token_cost": 24,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-core-subkeys-macs-changes",
+      "content": "Modified 8 files (+159, -17): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe and 3 more",
+      "token_cost": 76,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-24T23:59:31Z"
+  "constructed_at": "2026-04-25T00:06:54Z"
 }

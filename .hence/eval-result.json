@@ -1,33 +1,17 @@
 {
-  "recommended_status": "completed",
-  "confidence": 1.0,
-  "exit_code": 0,
+  "recommended_status": "failed",
+  "confidence": 0.0,
+  "exit_code": 1,
   "diff_summary": {
-    "files_changed": 8,
-    "insertions": 159,
-    "deletions": 17,
-    "file_list": [
-      ".hence/context-manifest.json",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-mnemonic-hmac-tests.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-subkeys-tests.lfe",
-      "rebar.config"
-    ],
-    "dirty_files": 0
+    "files_changed": 0,
+    "insertions": 0,
+    "deletions": 0,
+    "file_list": [],
+    "dirty_files": 1
   },
-  "learnings": [
-    {
-      "key": "task-core-subkeys-macs-changes",
-      "content": "Modified 8 files (+159, -17): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe and 3 more",
-      "memory_type": "episodic",
-      "confidence": 0.8
-    }
-  ],
-  "branch_name": "hence/core-subkeys-macs-v1",
-  "evaluated_at": "2026-04-25T00:06:49Z",
+  "learnings": [],
+  "branch_name": "hence/core-spake2-v1",
+  "evaluated_at": "2026-04-25T00:27:00Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
