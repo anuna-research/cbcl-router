@@ -10,10 +10,8 @@
     (derive-mnemonic-key 1)
     (derive-audit-key 1)))
 
-(defun derive-mnemonic-key (_server-secret)
-  ;; TODO: implement HKDF-SHA256 with info = "cbcl-v1-mnemonic"
-  (error 'not_implemented))
+(defun derive-mnemonic-key (server-secret)
+  (crypto:hkdf 'sha256 server-secret #"" #"cbcl-mnemonic-hmac-v1" 32))
 
-(defun derive-audit-key (_server-secret)
-  ;; TODO: implement HKDF-SHA256 with info = "cbcl-v1-audit"
-  (error 'not_implemented))
+(defun derive-audit-key (server-secret)
+  (crypto:hkdf 'sha256 server-secret #"" #"cbcl-audit-chain-v1" 32))

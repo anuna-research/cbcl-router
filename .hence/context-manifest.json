@@ -1,12 +1,12 @@
 {
-  "task_id": "boundary-enforcement",
+  "task_id": "core-subkeys-macs",
   "token_budget": 8000,
-  "tokens_used": 293,
+  "tokens_used": 1050,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement compile-time enforcement of the purity-boundary dependency\n     rule (Section 7 Enforcement): no module in crypto_core may import\n     from auth_shell or from inet/file/mnesia/OTP networking. Use rebar3\n     xref with a custom analysis step (scripts/check-boundary.escript)\n     that fails the build if any crypto_core.* module references an\n     effectful module or forbidden OTP app. Wire the check into CI.",
-      "token_cost": 104,
+      "content": "Implement three related pure modules (REQ-012, REQ-014):\n     cbcl-crypto-subkeys — HKDF-SHA256 derivation of k_mnemonic and k_audit\n     from server_secret with domain-separated versioned info strings\n     cbcl-crypto-mnemonic-hmac — HMAC-SHA256(k_mnemonic, entropy) for\n     mnemonic identity in the pending-enrollment store\n     cbcl-crypto-audit-mac — HMAC-SHA256(k_audit, prev_entry_mac || entry_bytes)\n     for the audit chain. All three are pure — subkey rotation is driven\n     by the shell.",
+      "token_cost": 126,
       "priority": "PlanMeta"
     },
     {
@@ -26,8 +26,14 @@
       "content": "Modified 4 files (+239, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe",
       "token_cost": 56,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-boundary-enforcement-changes",
+      "content": "Modified 3 files (+157, -0): .github/workflows/ci.yml, rebar.config, scripts/check-boundary.escript",
+      "token_cost": 24,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-24T23:53:11Z"
+  "constructed_at": "2026-04-24T23:59:31Z"
 }
