@@ -4,26 +4,26 @@
   "exit_code": 0,
   "diff_summary": {
     "files_changed": 4,
-    "insertions": 193,
-    "deletions": 34,
+    "insertions": 368,
+    "deletions": 23,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe",
-      "apps/cbcl_router/test/cbcl-auth-shell-audit-log-tests.lfe"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-mnemonic-store.lfe",
+      "apps/cbcl_router/src/cbcl-router-sup.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-mnemonic-store-tests.lfe"
     ],
-    "dirty_files": 1
+    "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-tests-audit-log-changes",
-      "content": "Modified 4 files (+193, -34): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-auth-shell-audit-log-tests.lfe",
+      "key": "task-shell-mnemonic-store-changes",
+      "content": "Modified 4 files (+368, -23): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-mnemonic-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-mnemonic-store-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/tests-audit-log-v1",
-  "evaluated_at": "2026-04-25T03:24:58Z",
+  "branch_name": "hence/shell-mnemonic-store-v1",
+  "evaluated_at": "2026-04-25T03:41:38Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
