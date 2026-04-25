@@ -3,27 +3,26 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 4,
-    "insertions": 220,
-    "deletions": 5,
+    "files_changed": 3,
+    "insertions": 164,
+    "deletions": 9,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-server-secret.lfe",
-      "apps/cbcl_router/src/cbcl-router-sup.lfe",
-      "apps/cbcl_router/test/cbcl-auth-shell-server-secret-tests.lfe"
+      "apps/cbcl_router/src/crypto_core/cbcl-crypto-challenge.lfe",
+      "apps/cbcl_router/test/cbcl-crypto-challenge-tests.lfe"
     ],
-    "dirty_files": 0
+    "dirty_files": 1
   },
   "learnings": [
     {
-      "key": "task-server-secret-changes",
-      "content": "Modified 4 files (+220, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-server-secret.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-server-secret-tests.lfe",
+      "key": "task-core-challenge-msg-changes",
+      "content": "Modified 3 files (+164, -9): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-challenge.lfe, apps/cbcl_router/test/cbcl-crypto-challenge-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/server-secret-v1",
-  "evaluated_at": "2026-04-25T02:00:47Z",
+  "branch_name": "hence/core-challenge-msg-v1",
+  "evaluated_at": "2026-04-25T02:16:40Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
