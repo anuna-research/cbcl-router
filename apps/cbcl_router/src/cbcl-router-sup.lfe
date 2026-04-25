@@ -42,6 +42,14 @@
                  'type     'worker
                  'modules  (list 'cbcl-auth-shell-challenge-store))
 
+            ;; Auth-shell registry: Mnesia + ETS cache, stores public keys (CON-004; REQ-007).
+            (map 'id       'cbcl-auth-shell-registry
+                 'start    (tuple 'cbcl-auth-shell-registry 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-registry))
+
             ;; Connected-agent registry: ETS-backed, tracks capabilities.
             (map 'id       'cbcl-agent-registry
                  'start    (tuple 'cbcl-agent-registry 'start_link (list))
