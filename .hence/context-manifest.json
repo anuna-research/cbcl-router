@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-mnemonic-store",
+  "task_id": "router-keypair",
   "token_budget": 8000,
-  "tokens_used": 7800,
+  "tokens_used": 672,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-mnemonic-store (CON-002; REQ-002..004,\n     REQ-011). Mnesia table keyed by mnemonic_hmac with fields agent_id,\n     status (pending|consumed|revoked), issued_at, expires_at, issuer_admin_id.\n     issue/3 writes a new pending entry\n     change)\n     pending → consumed (using mnesia:transaction with read + conditional\n     write) — only the winner sees {ok, consumed}, losers see\n     mnemonic_consumed. revoke/1 transitions all pending entries for an\n     agent to 'revoked'. Every mutation writes an audit log entry BEFORE\n     returning. TTL enforcement: expired entries are rejected by precheck\n     and consume\n     transaction is the authoritative expiry check.",
-      "token_cost": 174,
+      "content": "Implement router Ed25519 keypair lifecycle (REQ-015, TEST-058, TEST-059).\n     Generate on first init via cbcl-crypto-ed25519:keygen/1 with entropy\n     from cbcl-auth-shell-entropy\n     store (file mode 0600 or configured backend) and the public half for\n     clients to fetch. Provide accessors for signing (JWT issuance) and\n     for publishing the public key.",
+      "token_cost": 90,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T03:25:04Z"
+  "constructed_at": "2026-04-25T03:41:43Z"
 }
