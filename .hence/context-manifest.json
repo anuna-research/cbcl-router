@@ -1,12 +1,12 @@
 {
-  "task_id": "core-challenge-msg",
+  "task_id": "shell-audit-log",
   "token_budget": 8000,
-  "tokens_used": 681,
+  "tokens_used": 1240,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-crypto-challenge (REQ-008, REQ-009). Builds the exact\n     signed-message bytes for post-enrollment auth: nonce || timestamp_bytes\n     || agent_id_bytes (timestamp as 8-byte big-endian unix seconds\n     agent_id as UTF-8 bytes). Also builds the proof-of-possession message\n     for enrollment: 'cbcl-enrollment-pop' || agent_id_bytes || SHA256(K).\n     Pure byte construction only.",
-      "token_cost": 99,
+      "content": "Implement cbcl-auth-shell-audit-log (REQ-012). Append-only durable\n     log with HMAC chaining: entry_mac = HMAC(k_audit, prev_entry_mac ||\n     serialised_entry). Serialisation is a canonical, stable encoding of\n     {seq, timestamp, event_type, fields}. On each append, fsync before\n     returning ok. verify_chain/0 walks the log and returns {ok, last_mac}\n     or {error, {tamper_at, Seq}}.",
+      "token_cost": 98,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T02:00:52Z"
+  "constructed_at": "2026-04-25T02:16:45Z"
 }

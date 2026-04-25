@@ -36,6 +36,15 @@
                  'type     'worker
                  'modules  (list 'cbcl-auth-shell-server-secret))
 
+            ;; Audit log: durable HMAC-chained append-only log (REQ-012).
+            ;; Depends on server-secret for k_audit; must start after it.
+            (map 'id       'cbcl-auth-shell-audit-log
+                 'start    (tuple 'cbcl-auth-shell-audit-log 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-audit-log))
+
             ;; Rate limiter: sliding-window ETS counters (NFR-005).
             (map 'id       'cbcl-auth-shell-rate-limiter
                  'start    (tuple 'cbcl-auth-shell-rate-limiter 'start_link (list))
