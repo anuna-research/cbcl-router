@@ -1,12 +1,12 @@
 {
-  "task_id": "tests-server-secret-router-keypair",
+  "task_id": "core-spake2",
   "token_budget": 8000,
-  "tokens_used": 1200,
+  "tokens_used": 448,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement TEST-055..059 — server_secret persistence + refusal to\n     start without it, router keypair persistence, router public key in\n     enrollment ack, and session JWT verifiable with router public key.",
-      "token_cost": 52,
+      "content": "Implement cbcl-crypto-spake2 (REQ-005, NFR-002) — the SPAKE2 state\n     machine on Ristretto255. Covers both initiator (agent) and responder\n     (router) roles. Includes: password derivation via HKDF-SHA256 with\n     the spec's salt/info strings\n     group generators M and N per RFC 9382\n     transcript hashing with RFC 9382 length-prefix framing over\n     lv(idA)|lv(idB)|lv(msg_A)|lv(msg_B)|lv(K_spake2)|lv(w_bytes)\n     key K = HKDF-SHA256(transcript, salt='', info='cbcl-session-key-v1', 32)\n     MAC_A/MAC_B with the exact label strings from the spec\n     MAC comparison. Pure — no I/O, all randomness injected by the shell.",
+      "token_cost": 159,
       "priority": "PlanMeta"
     },
     {
@@ -38,38 +38,8 @@
       "content": "Modified 8 files (+159, -17): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe and 3 more",
       "token_cost": 76,
       "priority": "AgentMemory"
-    },
-    {
-      "source": "memory/episodic/task-shell-challenge-store-changes",
-      "content": "Modified 4 files (+234, -17): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe",
-      "token_cost": 58,
-      "priority": "AgentMemory"
-    },
-    {
-      "source": "memory/episodic/task-core-aead-changes",
-      "content": "Modified 7 files (+155, -26): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-aead.lfe, apps/cbcl_router/test/cbcl-crypto-aead-tests.lfe and 2 more",
-      "token_cost": 77,
-      "priority": "AgentMemory"
-    },
-    {
-      "source": "memory/episodic/task-shell-registry-changes",
-      "content": "Modified 5 files (+339, -18): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/src/cbcl_router.app.src, apps/cbcl_router/test/cbcl-auth-shell-registry-tests.lfe",
-      "token_cost": 65,
-      "priority": "AgentMemory"
-    },
-    {
-      "source": "memory/episodic/task-core-ed25519-changes",
-      "content": "Modified 3 files (+158, -16): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-ed25519.lfe, apps/cbcl_router/test/cbcl-crypto-ed25519-tests.lfe",
-      "token_cost": 42,
-      "priority": "AgentMemory"
-    },
-    {
-      "source": "memory/episodic/task-core-bip39-changes",
-      "content": "Modified 4 files (+2603, -19): .hence/context-manifest.json, apps/cbcl_router/priv/bip39-english.txt, apps/cbcl_router/src/crypto_core/cbcl-crypto-bip39.lfe, apps/cbcl_router/test/cbcl-crypto-bip39-tests.lfe",
-      "token_cost": 51,
-      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T04:38:00Z"
+  "constructed_at": "2026-04-25T00:06:54Z"
 }
