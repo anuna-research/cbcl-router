@@ -1009,3 +1009,7 @@
 (claims agent:claude
   :at "2026-04-25T09:47:21Z"
   (given completed-core-spake2))
+
+(claims agent:claude
+  :at "2026-04-25T10:10:16Z"
+  (given completed-tests-crypto-core))

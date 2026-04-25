@@ -3,24 +3,25 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 1,
-    "insertions": 221,
-    "deletions": 15,
+    "files_changed": 2,
+    "insertions": 359,
+    "deletions": 0,
     "file_list": [
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-spake2.lfe"
+      "apps/cbcl_router/test/cbcl-crypto-spake2-tests.lfe",
+      "apps/cbcl_router/test/cbcl-crypto-properties-tests.lfe"
     ],
     "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-core-spake2-changes",
-      "content": "Implemented cbcl-crypto-spake2 (+221, -15): full SPAKE2 state machine on Ristretto255 per RFC 9382 framing. M/N nothing-up-my-sleeve generators via ristretto255_from_hash; HKDF-SHA256 with up to 64-byte output; password scalar reduction; lv() length-prefix transcript; HMAC-SHA256 MACs with constant-time comparison via crypto:hash_equals/2. Pure module — all randomness (ephemeral scalar) injected via the Password map.",
+      "key": "task-tests-crypto-core-changes",
+      "content": "Added crypto property tests (+359 lines): cbcl-crypto-spake2-tests.lfe (8 SPAKE2 unit tests covering honest handshake, fresh K, wrong-password mac mismatch, idA/idB binding, tampered msg_B, unexpected state); cbcl-crypto-properties-tests.lfe (PropEr properties for TEST-001..005, TEST-031, TEST-042 — Ed25519 keygen+verify, keypair uniqueness, BIP39 roundtrip + wordlist membership, entropy chi-squared, forgery infeasibility, nonce collision resistance over 10k samples). Both files use ltest-unit + proper:quickcheck. Mutation-testing acceptance left to muzz tooling step.",
       "memory_type": "episodic",
       "confidence": 0.9
     }
   ],
-  "branch_name": "hence/core-spake2-v1",
-  "evaluated_at": "2026-04-25T09:50:00Z",
+  "branch_name": "hence/plan-SPEC-007-crypto-agent-auth-impl",
+  "evaluated_at": "2026-04-25T10:11:00Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
