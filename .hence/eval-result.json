@@ -3,26 +3,28 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 3,
-    "insertions": 162,
-    "deletions": 5,
+    "files_changed": 5,
+    "insertions": 10,
+    "deletions": 17,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-capability.lfe",
-      "apps/cbcl_router/test/cbcl-auth-shell-capability-tests.lfe"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-router-keypair.lfe",
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-server-secret.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe",
+      "rebar.config"
     ],
     "dirty_files": 1
   },
   "learnings": [
     {
-      "key": "task-capability-enforcement-changes",
-      "content": "Modified 3 files (+162, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-capability.lfe, apps/cbcl_router/test/cbcl-auth-shell-capability-tests.lfe",
+      "key": "task-tests-server-secret-router-keypair-changes",
+      "content": "Modified 5 files (+10, -17): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-router-keypair.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-server-secret.lfe, apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe, rebar.config",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/capability-enforcement-v1",
-  "evaluated_at": "2026-04-25T04:20:09Z",
+  "branch_name": "hence/tests-server-secret-router-keypair-v1",
+  "evaluated_at": "2026-04-25T04:40:43Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
