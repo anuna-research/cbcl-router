@@ -3,26 +3,27 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 3,
-    "insertions": 158,
-    "deletions": 16,
+    "files_changed": 4,
+    "insertions": 2603,
+    "deletions": 19,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-ed25519.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-ed25519-tests.lfe"
+      "apps/cbcl_router/priv/bip39-english.txt",
+      "apps/cbcl_router/src/crypto_core/cbcl-crypto-bip39.lfe",
+      "apps/cbcl_router/test/cbcl-crypto-bip39-tests.lfe"
     ],
     "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-core-ed25519-changes",
-      "content": "Modified 3 files (+158, -16): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-ed25519.lfe, apps/cbcl_router/test/cbcl-crypto-ed25519-tests.lfe",
+      "key": "task-core-bip39-changes",
+      "content": "Modified 4 files (+2603, -19): .hence/context-manifest.json, apps/cbcl_router/priv/bip39-english.txt, apps/cbcl_router/src/crypto_core/cbcl-crypto-bip39.lfe, apps/cbcl_router/test/cbcl-crypto-bip39-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/core-ed25519-v1",
-  "evaluated_at": "2026-04-25T01:29:51Z",
+  "branch_name": "hence/core-bip39-v1",
+  "evaluated_at": "2026-04-25T01:47:09Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
