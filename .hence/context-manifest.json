@@ -1,12 +1,12 @@
 {
-  "task_id": "core-aead",
+  "task_id": "shell-registry",
   "token_budget": 8000,
-  "tokens_used": 422,
+  "tokens_used": 542,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-crypto-aead — ChaCha20-Poly1305 encrypt/decrypt wrapper\n     over enacl:aead_chacha20poly1305_ietf_{encrypt,decrypt}. Used for the\n     enrollment payload and enrollment ack (CON-003 confirm step). Ensure\n     AAD is mandatory\n     {error, payload_tampered} on authentication failure.",
-      "token_cost": 75,
+      "content": "Implement cbcl-auth-shell-registry (CON-004; REQ-007, REQ-010, REQ-011,\n     REQ-012). Mnesia table keyed by agent_id with public_key, enrolled_at,\n     status (active|revoked), capabilities, enrolled_by. ETS cache for\n     sub-millisecond lookups (NFR-003). register/3 is atomic (rejects if\n     active entry exists unless rotation flag set)\n     to 'revoked' and invalidates the ETS cache entry within 1 second\n     (NFR-008). Every mutation audit-logged before returning.",
+      "token_cost": 118,
       "priority": "PlanMeta"
     },
     {
@@ -44,8 +44,14 @@
       "content": "Modified 4 files (+234, -17): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe",
       "token_cost": 58,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-core-aead-changes",
+      "content": "Modified 7 files (+155, -26): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-aead.lfe, apps/cbcl_router/test/cbcl-crypto-aead-tests.lfe and 2 more",
+      "token_cost": 77,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T00:34:38Z"
+  "constructed_at": "2026-04-25T01:08:11Z"
 }

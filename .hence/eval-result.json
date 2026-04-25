@@ -3,30 +3,28 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 7,
-    "insertions": 155,
-    "deletions": 26,
+    "files_changed": 5,
+    "insertions": 339,
+    "deletions": 18,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-aead.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-aead-tests.lfe",
-      "rebar.config",
-      "scripts/check-boundary.escript"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe",
+      "apps/cbcl_router/src/cbcl-router-sup.lfe",
+      "apps/cbcl_router/src/cbcl_router.app.src",
+      "apps/cbcl_router/test/cbcl-auth-shell-registry-tests.lfe"
     ],
     "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-core-aead-changes",
-      "content": "Modified 7 files (+155, -26): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-aead.lfe, apps/cbcl_router/test/cbcl-crypto-aead-tests.lfe and 2 more",
+      "key": "task-shell-registry-changes",
+      "content": "Modified 5 files (+339, -18): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/src/cbcl_router.app.src, apps/cbcl_router/test/cbcl-auth-shell-registry-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/core-aead-v1",
-  "evaluated_at": "2026-04-25T01:08:06Z",
+  "branch_name": "hence/shell-registry-v1",
+  "evaluated_at": "2026-04-25T01:25:39Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
