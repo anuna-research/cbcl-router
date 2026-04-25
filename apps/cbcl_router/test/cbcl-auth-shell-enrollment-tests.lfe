@@ -26,7 +26,7 @@
 
 (deftest test-enrollment-rejects-out-of-order-frame
   (let* ((s (cbcl-auth-shell-enrollment:init #"prod-test"))
-         (bad-frame (map 'type 'agent_confirm 'mac_a (binary:copy #"\x00" 32)))
+         (bad-frame (map 'type 'agent_confirm 'mac_a (binary:copy (binary 0) 32)))
          (result (cbcl-auth-shell-enrollment:handle-frame s bad-frame)))
     (case result
       ((tuple 'error 'PROTOCOL_VIOLATION _) (is 'true))
@@ -61,10 +61,10 @@
 ;;; -----------------------------------------------------------------------
 
 (deftest test-enrollment-payload-state-rejects-non-payload
-  (let* ((k     (binary:copy #"\xAA" 32))
-         (mac-b (binary:copy #"\xBB" 32))
+  (let* ((k     (binary:copy (binary 170) 32))
+         (mac-b (binary:copy (binary 187) 32))
          (state (tuple 'awaiting-payload k mac-b #"agent-x" '("a" "a" "a")))
-         (frame (map 'type 'agent_confirm 'mac_a (binary:copy #"\x00" 32))))
+         (frame (map 'type 'agent_confirm 'mac_a (binary:copy (binary 0) 32))))
     (case (cbcl-auth-shell-enrollment:handle-frame state frame)
       ((tuple 'error 'PROTOCOL_VIOLATION _) (is 'true))
       (other (is-equal 'expected-protocol-violation other)))))

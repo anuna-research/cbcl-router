@@ -76,7 +76,7 @@
 
 (deftest test-038-rate-limit-triggers
   (fresh)
-  (let ((scope 'enrollment)
+  (let ((scope 'enroll_fail)
         (key   #"limit-test-038"))
     ;; Drive the limiter past its threshold and observe at least one
     ;; rate_limit_exceeded.  We don't depend on the exact threshold —
@@ -85,8 +85,14 @@
             (lists:map
               (lambda (_) (cbcl-auth-shell-rate-limiter:check_and_bump scope key))
               (lists:seq 1 50))))
+      ;; The limiter returns {error, rate_limited} OR {error, {cooldown, _}}
+      ;; once the threshold is hit; either is evidence of the limit firing.
       (is (lists:any
-            (lambda (r) (=:= r (tuple 'error 'rate_limit_exceeded)))
+            (lambda (r)
+              (case r
+                ((tuple 'error 'rate_limited)            'true)
+                ((tuple 'error (tuple 'cooldown _))      'true)
+                (_                                       'false)))
             results)))))
 
 ;;; -----------------------------------------------------------------------
@@ -95,7 +101,7 @@
 
 (deftest test-041-rate-limit-reset
   (fresh)
-  (let ((scope 'enrollment)
+  (let ((scope 'enroll_fail)
         (key   #"reset-test-041"))
     ;; Saturate then reset; the very next call should not be rate-limited.
     (lists:foreach
@@ -103,7 +109,7 @@
       (lists:seq 1 50))
     (cbcl-auth-shell-rate-limiter:reset scope key)
     (case (cbcl-auth-shell-rate-limiter:check_and_bump scope key)
-      ((tuple 'error 'rate_limit_exceeded)
+      ((tuple 'error 'rate_limited)
         (is-equal 'expected-allow-after-reset 'got-rate-limit))
       (_ (is 'true)))))
 
@@ -137,7 +143,8 @@
     ;; Register without admin capability.
     (cbcl-auth-shell-registry:register agent-id pk
       (map 'capabilities '(agent)))
-    (let ((`#(ok ,token) (cbcl-auth-shell-session-token:issue agent-id)))
+    (let* ((`#(ok ,token-map) (cbcl-auth-shell-session-token:issue agent-id))
+           (token (maps:get 'token token-map)))
       (case (cbcl-auth-shell-capability:require_admin token)
         ((tuple 'error 'insufficient_capability) (is 'true))
         (other (is-equal 'expected-insufficient-capability other))))))
@@ -155,7 +162,8 @@
          (`#(,pk ,_) (new-keys)))
     (cbcl-auth-shell-registry:register agent-id pk
       (map 'capabilities '(admin)))
-    (let ((`#(ok ,token) (cbcl-auth-shell-session-token:issue agent-id)))
+    (let* ((`#(ok ,token-map) (cbcl-auth-shell-session-token:issue agent-id))
+           (token (maps:get 'token token-map)))
       ;; First call — token holds admin and registry agrees.
       (case (cbcl-auth-shell-capability:require_admin token)
         ((tuple 'ok _) (is 'true))

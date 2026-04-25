@@ -83,7 +83,7 @@
                           pk
                           (binary (ts (size 64) big signed integer))
                           pop))))
-    (cbcl-crypto-aead:encrypt k (binary:copy #"\x00" 12)
+    (cbcl-crypto-aead:encrypt k (binary:copy (binary 0) 12)
                                 #"cbcl-enrollment-payload-v1" plain)))
 
 ;;; Drive the SPAKE2 + AEAD handshake against the real responder. Returns
@@ -139,7 +139,8 @@
         ;; Step 5: simulate /verify → consume + lookup + JWT.
         (let* ((`#(ok ,bound) (cbcl-auth-shell-challenge-store:consume cid)))
           (is-equal agent-id (maps:get 'agent_id bound)))
-        (let ((`#(ok ,token) (cbcl-auth-shell-session-token:issue agent-id)))
+        (let* ((`#(ok ,token-map) (cbcl-auth-shell-session-token:issue agent-id))
+               (token (maps:get 'token token-map)))
           (case (cbcl-auth-shell-session-token:verify token)
             ((tuple 'ok claims)
               (is-equal agent-id (maps:get 'agent_id claims)))

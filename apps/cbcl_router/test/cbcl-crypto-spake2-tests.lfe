@@ -34,10 +34,10 @@
 ;;; Distinct ephemeral randomness for each side. Real callers pass 64
 ;;; CSPRNG bytes; tests use deterministic-but-distinct values so we can
 ;;; reason about outcomes.
-(defun eph-x () (binary:copy #"\x11" 64))
-(defun eph-y () (binary:copy #"\x22" 64))
-(defun eph-x-alt () (binary:copy #"\x33" 64))
-(defun eph-y-alt () (binary:copy #"\x44" 64))
+(defun eph-x () (binary:copy (binary 17) 64))
+(defun eph-y () (binary:copy (binary 34) 64))
+(defun eph-x-alt () (binary:copy (binary 51) 64))
+(defun eph-y-alt () (binary:copy (binary 68) 64))
 
 (defun pw-map (pw agent-id dep-id eph)
   (map 'password_bytes  pw
@@ -166,7 +166,7 @@
             ;; Implementation must either reject explicitly or produce a key
             ;; for which MAC_B won't match in step2 — either way, no K is
             ;; produced for the initiator from this branch.
-            (let ((bad-msg-b (binary:copy #"\x00" 32)))
+            (let ((bad-msg-b (binary:copy (binary 0) 32)))
               (case (cbcl-crypto-spake2:step s-i1 bad-msg-b)
                 ((tuple 'error _) (is 'true))
                 ((tuple 'ok _mac-a _) (is 'true))   ; will fail at next step

@@ -85,7 +85,7 @@
 
 (defun encrypt-payload (k plaintext)
   (cbcl-crypto-aead:encrypt k
-    (binary:copy #"\x00" 12)
+    (binary:copy (binary 0) 12)
     #"cbcl-enrollment-payload-v1"
     plaintext))
 

@@ -81,10 +81,10 @@
 (defun prop-spake2-responder-step0-no-crash ()
   (proper:forall (proper_types:binary)
     (lambda (garbage-msg)
-      (let* ((init-pw (map 'password_bytes  (binary:copy #"\x00" 5)
+      (let* ((init-pw (map 'password_bytes  (binary:copy (binary 0) 5)
                            'agent_id        #"fuzz-agent"
                            'deployment_id   #"fuzz-dep"
-                           'ephemeral       (binary:copy #"\x01" 64)))
+                           'ephemeral       (binary:copy (binary 1) 64)))
              (s0      (cbcl-crypto-spake2:init-responder init-pw)))
         (case (catch (cbcl-crypto-spake2:step s0 garbage-msg))
           (`#('EXIT ,_)        'false)
