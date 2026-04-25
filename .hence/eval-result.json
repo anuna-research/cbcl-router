@@ -3,27 +3,26 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 4,
-    "insertions": 481,
+    "files_changed": 3,
+    "insertions": 162,
     "deletions": 5,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-session-token.lfe",
-      "apps/cbcl_router/src/cbcl-router-sup.lfe",
-      "apps/cbcl_router/test/cbcl-auth-shell-session-token-tests.lfe"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-capability.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-capability-tests.lfe"
     ],
-    "dirty_files": 0
+    "dirty_files": 1
   },
   "learnings": [
     {
-      "key": "task-shell-session-token-changes",
-      "content": "Modified 4 files (+481, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-session-token.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-session-token-tests.lfe",
+      "key": "task-capability-enforcement-changes",
+      "content": "Modified 3 files (+162, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-capability.lfe, apps/cbcl_router/test/cbcl-auth-shell-capability-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/shell-session-token-v1",
-  "evaluated_at": "2026-04-25T04:09:42Z",
+  "branch_name": "hence/capability-enforcement-v1",
+  "evaluated_at": "2026-04-25T04:20:09Z",
   "checks_passed": 0,
   "checks_failed": 0
 }

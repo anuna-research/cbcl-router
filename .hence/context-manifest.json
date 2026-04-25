@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-session-token",
+  "task_id": "capability-enforcement",
   "token_budget": 8000,
-  "tokens_used": 4210,
+  "tokens_used": 694,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-session-token (NFR-007, CON-006 POST /verify\n     response). Issues an EdDSA JWT (RFC 8037) signed by router_private_key\n     with claims sub=agent_id, exp=now+TTL, jti=UUIDv4, iat=now,\n     iss='cbcl-router'. TTL configurable (default 1 hour). Also implements\n     verify/1 (used by downstream handlers) and revoke_by_jti/1 +\n     revoke_all_for_agent/1 (REQ-010a). Revocation list kept in ETS with\n     TTL-pruning equal to max(token_TTL).",
-      "token_cost": 116,
+      "content": "Implement capability enforcement for admin APIs (REQ-016,\n     TEST-052..054). Every admin endpoint requires a session token whose\n     subject has the 'admin' capability in the current registry entry.\n     Capabilities are read fresh from the registry on EVERY request — a\n     downgraded admin loses capability on the next call even if their\n     session token is still valid (TEST-054). Integrates with\n     shell-session-token + shell-registry.",
+      "token_cost": 112,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,12 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T03:54:04Z"
+  "constructed_at": "2026-04-25T04:09:48Z",
+  "task_output": {
+    "files_created": [
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-capability.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-capability-tests.lfe"
+    ],
+    "implements": ["REQ-016", "TEST-052", "TEST-053", "TEST-054"]
+  }
 }
