@@ -25,6 +25,14 @@
                                      'cbcl-agent-ws '())
                               (tuple "/receipts/:receipt_id"
                                      'cbcl-receipt-handler '())
+                              (tuple "/auth/v1/challenge"
+                                     'cbcl-auth-shell-http-handler '())
+                              (tuple "/auth/v1/verify"
+                                     'cbcl-auth-shell-http-handler '())
+                              (tuple "/auth/v1/router-pubkey"
+                                     'cbcl-auth-shell-http-handler '())
+                              (tuple "/auth/v1/enroll/initiate"
+                                     'cbcl-auth-shell-ws-handler '())
                               (tuple "/healthz"
                                      'cbcl-health-handler '(healthz))
                               (tuple "/readyz"
