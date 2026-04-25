@@ -1,12 +1,12 @@
 {
-  "task_id": "bootstrap-admin",
+  "task_id": "tests-audit-log",
   "token_budget": 8000,
-  "tokens_used": 706,
+  "tokens_used": 644,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement CBCL_ADMIN_PUBKEY bootstrap flow (REQ-013, ADR-008,\n     TEST-047..051). At router start: read the env var\n     bytes\n     public_key=<env>, capabilities=['admin'], status='active',\n     enrolled_by='system'}. If env var missing or malformed, refuse to\n     start with a clear log line. Re-register on every restart (idempotent).\n     revoke('bootstrap-admin') returns BOOTSTRAP_ADMIN_IRREVOCABLE at\n     runtime — only removing the env var + restart demotes the bootstrap\n     admin.",
-      "token_cost": 124,
+      "content": "Implement TEST-044..046 — audit log chain HMAC integrity,\n     completeness (every state-changing op has an entry), crash durability.\n     Crash test uses SIGKILL on the router mid-append and verifies no\n     torn-write entry exists after restart.",
+      "token_cost": 62,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T02:37:45Z"
+  "constructed_at": "2026-04-25T02:52:10Z"
 }

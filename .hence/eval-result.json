@@ -4,26 +4,26 @@
   "exit_code": 0,
   "diff_summary": {
     "files_changed": 4,
-    "insertions": 217,
-    "deletions": 25,
+    "insertions": 193,
+    "deletions": 34,
     "file_list": [
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-bootstrap-admin.lfe",
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe",
-      "apps/cbcl_router/src/cbcl-router-app.lfe",
-      "apps/cbcl_router/test/cbcl-auth-shell-bootstrap-admin-tests.lfe"
+      ".hence/context-manifest.json",
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe",
+      "apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-audit-log-tests.lfe"
     ],
     "dirty_files": 1
   },
   "learnings": [
     {
-      "key": "task-bootstrap-admin-changes",
-      "content": "Modified 4 files (+217, -25): apps/cbcl_router/src/auth_shell/cbcl-auth-shell-bootstrap-admin.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe, apps/cbcl_router/src/cbcl-router-app.lfe, apps/cbcl_router/test/cbcl-auth-shell-bootstrap-admin-tests.lfe",
+      "key": "task-tests-audit-log-changes",
+      "content": "Modified 4 files (+193, -34): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-auth-shell-audit-log-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/bootstrap-admin-v1",
-  "evaluated_at": "2026-04-25T02:52:04Z",
+  "branch_name": "hence/tests-audit-log-v1",
+  "evaluated_at": "2026-04-25T03:24:58Z",
   "checks_passed": 0,
   "checks_failed": 0
 }

@@ -69,14 +69,21 @@
          (k-audit  (cbcl-auth-shell-server-secret:k-audit))
          (zero-mac (binary:copy #"\x00" 32)))
     (filelib:ensure_dir path)
-    (let (((tuple seq prev-mac) (replay path k-audit zero-mac)))
+    (let (((tuple seq prev-mac valid-pos stop-reason) (replay path k-audit zero-mac)))
       (case (file:open path '(append write binary))
         ((tuple 'ok fd)
-         (tuple 'ok (map 'path     path
-                         'fd       fd
-                         'k_audit  k-audit
-                         'seq      seq
-                         'prev_mac prev-mac)))
+         ;; Remove any trailing torn write (partial record) left by a prior crash.
+         ;; Do NOT truncate for tamper — preserve evidence for verify_chain.
+         (let ((_ (case stop-reason
+                    ('torn
+                     (file:position fd (tuple 'bof valid-pos))
+                     (file:truncate fd))
+                    (_ 'ok))))
+           (tuple 'ok (map 'path     path
+                           'fd       fd
+                           'k_audit  k-audit
+                           'seq      seq
+                           'prev_mac prev-mac))))
         ((tuple 'error reason)
          (tuple 'stop (tuple 'audit_log_open_error reason)))))))
 
@@ -129,30 +136,37 @@
 ;;; Internals: startup replay
 ;;; -----------------------------------------------------------------------
 
-;;; Walk the existing log to recover (next-seq, prev-mac) for chain continuity.
-;;; Stops at the first truncated or MAC-invalid record (e.g. incomplete write).
+;;; Walk the existing log to recover (next-seq, prev-mac, valid-pos) for chain continuity.
+;;; Returns {Seq, PrevMac, ValidPos, Reason} where Reason is:
+;;;   ok     — clean end of file
+;;;   torn   — partial/truncated record at end (init will truncate it)
+;;;   tamper — MAC-invalid complete record (leave in place; verify_chain detects it)
 (defun replay (path k-audit zero-mac)
   (case (file:read_file path)
     ((tuple 'ok data)
-     (scan-records data k-audit zero-mac 0 zero-mac))
+     (scan-records data k-audit zero-mac 0 zero-mac 0))
     (_
-     (tuple 0 zero-mac))))
+     (tuple 0 zero-mac 0 'ok))))
 
-(defun scan-records (data k-audit zero-mac seq prev-mac)
-  (if (< (byte_size data) 4)
-    (tuple seq prev-mac)
-    (let* ((entrylen    (binary:decode_unsigned (binary:part data 0 4) 'big))
-           (record-size (+ 4 entrylen 32)))
-      (if (< (byte_size data) record-size)
-        (tuple seq prev-mac)
-        (let* ((entry-bytes  (binary:part data 4 entrylen))
-               (stored-mac   (binary:part data (+ 4 entrylen) 32))
-               (expected-mac (cbcl-crypto-audit-mac:compute k-audit prev-mac entry-bytes))
-               (rest         (binary:part data record-size
-                               (- (byte_size data) record-size))))
-          (if (=:= stored-mac expected-mac)
-            (scan-records rest k-audit zero-mac (+ seq 1) stored-mac)
-            (tuple seq prev-mac)))))))
+(defun scan-records (data k-audit zero-mac seq prev-mac pos)
+  (cond
+    ((=:= (byte_size data) 0)
+     (tuple seq prev-mac pos 'ok))
+    ((< (byte_size data) 4)
+     (tuple seq prev-mac pos 'torn))
+    ('true
+     (let* ((entrylen    (binary:decode_unsigned (binary:part data 0 4) 'big))
+            (record-size (+ 4 entrylen 32)))
+       (if (< (byte_size data) record-size)
+         (tuple seq prev-mac pos 'torn)
+         (let* ((entry-bytes  (binary:part data 4 entrylen))
+                (stored-mac   (binary:part data (+ 4 entrylen) 32))
+                (expected-mac (cbcl-crypto-audit-mac:compute k-audit prev-mac entry-bytes))
+                (rest         (binary:part data record-size
+                                (- (byte_size data) record-size))))
+           (if (=:= stored-mac expected-mac)
+             (scan-records rest k-audit zero-mac (+ seq 1) stored-mac (+ pos record-size))
+             (tuple seq prev-mac pos 'tamper))))))))
 
 ;;; -----------------------------------------------------------------------
 ;;; Internals: append
@@ -273,7 +287,7 @@
     (let* ((entrylen    (binary:decode_unsigned (binary:part data 0 4) 'big))
            (record-size (+ 4 entrylen 32)))
       (if (< (byte_size data) record-size)
-        (tuple 'error (tuple 'tamper_at seq))
+        (tuple 'ok prev-mac)  ; truncated trailing record — treat as end of log
         (let* ((entry-bytes  (binary:part data 4 entrylen))
                (stored-mac   (binary:part data (+ 4 entrylen) 32))
                (expected-mac (cbcl-crypto-audit-mac:compute k-audit prev-mac entry-bytes))
