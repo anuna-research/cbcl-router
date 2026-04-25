@@ -8,6 +8,6 @@
   (export
     (compute 3)))
 
-(defun compute (_k-audit _prev-mac _entry-bytes)
-  ;; TODO: implement via crypto:mac/4
-  (error 'not_implemented))
+(defun compute (k-audit prev-mac entry-bytes)
+  (crypto:mac 'hmac 'sha256 k-audit
+    (erlang:iolist_to_binary (list prev-mac entry-bytes))))
