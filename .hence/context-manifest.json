@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-registry",
+  "task_id": "core-ed25519",
   "token_budget": 8000,
-  "tokens_used": 542,
+  "tokens_used": 675,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-registry (CON-004; REQ-007, REQ-010, REQ-011,\n     REQ-012). Mnesia table keyed by agent_id with public_key, enrolled_at,\n     status (active|revoked), capabilities, enrolled_by. ETS cache for\n     sub-millisecond lookups (NFR-003). register/3 is atomic (rejects if\n     active entry exists unless rotation flag set)\n     to 'revoked' and invalidates the ETS cache entry within 1 second\n     (NFR-008). Every mutation audit-logged before returning.",
-      "token_cost": 118,
+      "content": "Implement cbcl-crypto-ed25519 (CON-001, REQ-001, REQ-009). Provide\n     keygen/1 (seed → {PublicKey, PrivateKey}), sign/2, verify/3. Back with\n     enacl's sign_seed_keypair, sign_detached, sign_verify_detached. Public\n     API: pure functions, no I/O, deterministic given seed. Return false\n     from verify/3 on malformed inputs (never throw).",
+      "token_cost": 86,
       "priority": "PlanMeta"
     },
     {
@@ -50,8 +50,14 @@
       "content": "Modified 7 files (+155, -26): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-aead.lfe, apps/cbcl_router/test/cbcl-crypto-aead-tests.lfe and 2 more",
       "token_cost": 77,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-shell-registry-changes",
+      "content": "Modified 5 files (+339, -18): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/src/cbcl_router.app.src, apps/cbcl_router/test/cbcl-auth-shell-registry-tests.lfe",
+      "token_cost": 65,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T01:08:11Z"
+  "constructed_at": "2026-04-25T01:25:44Z"
 }
