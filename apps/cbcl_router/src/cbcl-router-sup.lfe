@@ -36,6 +36,16 @@
                  'type     'worker
                  'modules  (list 'cbcl-auth-shell-server-secret))
 
+            ;; Router keypair: Ed25519 keypair persisted as seed (REQ-015).
+            ;; Independent of server-secret; must start early so enrollment
+            ;; can include router_public_key in EnrollmentAck.
+            (map 'id       'cbcl-auth-shell-router-keypair
+                 'start    (tuple 'cbcl-auth-shell-router-keypair 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-router-keypair))
+
             ;; Audit log: durable HMAC-chained append-only log (REQ-012).
             ;; Depends on server-secret for k_audit; must start after it.
             (map 'id       'cbcl-auth-shell-audit-log
