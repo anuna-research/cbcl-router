@@ -1,12 +1,12 @@
 {
-  "task_id": "server-secret",
+  "task_id": "core-challenge-msg",
   "token_budget": 8000,
-  "tokens_used": 2800,
+  "tokens_used": 681,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement server_secret lifecycle (REQ-014, TEST-055..057). On first\n     start: generate 32 CSPRNG bytes, persist to the configured secret\n     store (default: priv/server-secret.bin with 0600 permissions\n     for HSM/Vault later). On restart: load existing secret\n     if the file is missing — refuse to start with a clear error. Expose a\n     gen_server (or similar) that hands out k_mnemonic and k_audit via\n     cbcl-crypto-subkeys at startup, then scrubs server_secret from its\n     state so that only the derived subkeys remain in memory.",
-      "token_cost": 136,
+      "content": "Implement cbcl-crypto-challenge (REQ-008, REQ-009). Builds the exact\n     signed-message bytes for post-enrollment auth: nonce || timestamp_bytes\n     || agent_id_bytes (timestamp as 8-byte big-endian unix seconds\n     agent_id as UTF-8 bytes). Also builds the proof-of-possession message\n     for enrollment: 'cbcl-enrollment-pop' || agent_id_bytes || SHA256(K).\n     Pure byte construction only.",
+      "token_cost": 99,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T01:47:15Z"
+  "constructed_at": "2026-04-25T02:00:52Z"
 }
