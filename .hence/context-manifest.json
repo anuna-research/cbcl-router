@@ -1,12 +1,12 @@
 {
-  "task_id": "shell-audit-log",
+  "task_id": "bootstrap-admin",
   "token_budget": 8000,
-  "tokens_used": 1240,
+  "tokens_used": 706,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-auth-shell-audit-log (REQ-012). Append-only durable\n     log with HMAC chaining: entry_mac = HMAC(k_audit, prev_entry_mac ||\n     serialised_entry). Serialisation is a canonical, stable encoding of\n     {seq, timestamp, event_type, fields}. On each append, fsync before\n     returning ok. verify_chain/0 walks the log and returns {ok, last_mac}\n     or {error, {tamper_at, Seq}}.",
-      "token_cost": 98,
+      "content": "Implement CBCL_ADMIN_PUBKEY bootstrap flow (REQ-013, ADR-008,\n     TEST-047..051). At router start: read the env var\n     bytes\n     public_key=<env>, capabilities=['admin'], status='active',\n     enrolled_by='system'}. If env var missing or malformed, refuse to\n     start with a clear log line. Re-register on every restart (idempotent).\n     revoke('bootstrap-admin') returns BOOTSTRAP_ADMIN_IRREVOCABLE at\n     runtime — only removing the env var + restart demotes the bootstrap\n     admin.",
+      "token_cost": 124,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T02:16:45Z"
+  "constructed_at": "2026-04-25T02:37:45Z"
 }

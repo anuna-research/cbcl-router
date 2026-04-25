@@ -32,11 +32,16 @@
          (sup-result (cbcl-router-sup:start_link)))
     (case sup-result
       ((tuple 'ok sup-pid)
-       (cowboy:start_clear 'cbcl-router-http
-         (list (tuple 'port port))
-         (map 'env (map 'dispatch dispatch)))
-       (io:format "cbcl-lfe-router listening on 0.0.0.0:~w~n" (list port))
-       (tuple 'ok sup-pid))
+       ;; Bootstrap admin must be registered before accepting requests (REQ-013).
+       (case (cbcl-auth-shell-bootstrap-admin:init)
+         ('ok
+          (cowboy:start_clear 'cbcl-router-http
+            (list (tuple 'port port))
+            (map 'env (map 'dispatch dispatch)))
+          (io:format "cbcl-lfe-router listening on 0.0.0.0:~w~n" (list port))
+          (tuple 'ok sup-pid))
+         ((tuple 'error reason)
+          (tuple 'error reason))))
       (other other))))
 
 ;; Allow ops-time overrides via env vars so the release can read
