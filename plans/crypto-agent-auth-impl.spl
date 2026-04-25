@@ -1021,3 +1021,7 @@
 (claims agent:claude
   :at "2026-04-25T10:25:20Z"
   (given completed-tests-enrollment-path))
+
+(claims agent:claude
+  :at "2026-04-25T10:28:50Z"
+  (given completed-http-endpoints))
