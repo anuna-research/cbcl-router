@@ -1029,3 +1029,7 @@
 (claims agent:claude
   :at "2026-04-25T10:30:33Z"
   (given completed-admin-apis))
+
+(claims agent:claude
+  :at "2026-04-25T10:32:07Z"
+  (given completed-observability))
