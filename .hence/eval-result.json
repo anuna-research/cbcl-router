@@ -3,25 +3,26 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 2,
-    "insertions": 359,
-    "deletions": 0,
+    "files_changed": 3,
+    "insertions": 335,
+    "deletions": 10,
     "file_list": [
-      "apps/cbcl_router/test/cbcl-crypto-spake2-tests.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-properties-tests.lfe"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-enrollment.lfe",
+      "apps/cbcl_router/src/crypto_core/cbcl-crypto-spake2.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-enrollment-tests.lfe"
     ],
     "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-tests-crypto-core-changes",
-      "content": "Added crypto property tests (+359 lines): cbcl-crypto-spake2-tests.lfe (8 SPAKE2 unit tests covering honest handshake, fresh K, wrong-password mac mismatch, idA/idB binding, tampered msg_B, unexpected state); cbcl-crypto-properties-tests.lfe (PropEr properties for TEST-001..005, TEST-031, TEST-042 — Ed25519 keygen+verify, keypair uniqueness, BIP39 roundtrip + wordlist membership, entropy chi-squared, forgery infeasibility, nonce collision resistance over 10k samples). Both files use ltest-unit + proper:quickcheck. Mutation-testing acceptance left to muzz tooling step.",
+      "key": "task-shell-enrollment-session-changes",
+      "content": "Implemented cbcl-auth-shell-enrollment as a functional state machine (init/1, handle-frame/2, close/1) driving the SPAKE2 + AEAD enrollment per CON-006: spake2_init -> spake2_resp, agent_confirm -> consume CAS + router_confirm, enroll_payload -> AEAD decrypt + timestamp ±60s + Ed25519 PoP verify + registry:register/3 + AEAD enroll_ack. Best-effort audit on adversarial outcomes. Frame 1 carries the phrase alongside msg_a since the existing mnemonic_store keeps only HMAC. Also fixed cbcl-crypto-spake2 HKDF salt to spec value 'CBCL-enrollment-v1' (was wrongly 'cbcl-spake2-salt-v1'). Smoke tests for dispatch/close; full integration coverage left to tests-enrollment-path.",
       "memory_type": "episodic",
       "confidence": 0.9
     }
   ],
   "branch_name": "hence/plan-SPEC-007-crypto-agent-auth-impl",
-  "evaluated_at": "2026-04-25T10:11:00Z",
+  "evaluated_at": "2026-04-25T10:22:00Z",
   "checks_passed": 0,
   "checks_failed": 0
 }
