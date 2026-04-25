@@ -1041,3 +1041,11 @@
 (claims agent:claude
   :at "2026-04-25T10:33:52Z"
   (given completed-tests-auth-path))
+
+(claims agent:claude
+  :at "2026-04-25T10:33:52Z"
+  (given completed-tests-auth-path))
+
+(claims agent:claude
+  :at "2026-04-25T10:34:47Z"
+  (given completed-tests-fuzzing))
