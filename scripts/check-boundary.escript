@@ -62,6 +62,10 @@ main(Args) ->
         case xref:add_directory(boundary_check, Dir) of
             {ok, Mods} ->
                 io:format("    loaded ~w module(s) from ~s~n", [length(Mods), Dir]);
+            {error, _, {module_clash, _}} ->
+                %% Skip duplicate ebin dirs (e.g. _build/default and _build/test
+                %% both contain the same modules when running rebar3 eunit).
+                ok;
             {error, _, Reason} ->
                 io:format("ERROR: cannot add ~s: ~p~n", [Dir, Reason]),
                 xref:stop(boundary_check),

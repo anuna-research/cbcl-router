@@ -120,7 +120,7 @@
                   (tuple 'error (tuple 'cooldown until)))
                 (tuple 'error 'rate_limited)))
              ('true
-              (begin
+              (progn
                 (ets:insert 'cbcl_auth_rl
                             (tuple ets-key (cons now pruned) 0))
                 'ok)))))))))
