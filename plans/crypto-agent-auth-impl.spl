@@ -1049,3 +1049,11 @@
 (claims agent:claude
   :at "2026-04-25T10:34:47Z"
   (given completed-tests-fuzzing))
+
+(claims agent:claude
+  :at "2026-04-25T10:34:47Z"
+  (given completed-tests-fuzzing))
+
+(claims agent:claude
+  :at "2026-04-25T10:36:02Z"
+  (given completed-tests-rotation-rate-admin))
