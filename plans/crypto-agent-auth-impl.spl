@@ -1025,3 +1025,7 @@
 (claims agent:claude
   :at "2026-04-25T10:28:50Z"
   (given completed-http-endpoints))
+
+(claims agent:claude
+  :at "2026-04-25T10:30:33Z"
+  (given completed-admin-apis))
