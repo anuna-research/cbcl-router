@@ -1005,3 +1005,7 @@
 (claims agent:security
   :at "2026-04-24T22:47:00Z"
   (given phase2-gate-passed))
+
+(claims agent:claude
+  :at "2026-04-25T09:47:21Z"
+  (given completed-core-spake2))
