@@ -33,6 +33,12 @@
                                      'cbcl-auth-shell-http-handler '())
                               (tuple "/auth/v1/enroll/initiate"
                                      'cbcl-auth-shell-ws-handler '())
+                              (tuple "/admin/v1/mnemonic"
+                                     'cbcl-auth-shell-admin-handler '())
+                              (tuple "/admin/v1/revoke"
+                                     'cbcl-auth-shell-admin-handler '())
+                              (tuple "/admin/v1/agents"
+                                     'cbcl-auth-shell-admin-handler '())
                               (tuple "/healthz"
                                      'cbcl-health-handler '(healthz))
                               (tuple "/readyz"
