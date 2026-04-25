@@ -26,6 +26,16 @@
                         'period   10))
         (children
           (list
+            ;; Server-secret: loads or generates server_secret, derives
+            ;; k_mnemonic and k_audit, then scrubs the raw secret (REQ-014).
+            ;; Must start first — downstream components depend on subkeys.
+            (map 'id       'cbcl-auth-shell-server-secret
+                 'start    (tuple 'cbcl-auth-shell-server-secret 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-server-secret))
+
             ;; Rate limiter: sliding-window ETS counters (NFR-005).
             (map 'id       'cbcl-auth-shell-rate-limiter
                  'start    (tuple 'cbcl-auth-shell-rate-limiter 'start_link (list))

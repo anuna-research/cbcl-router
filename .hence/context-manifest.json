@@ -1,12 +1,12 @@
 {
-  "task_id": "core-bip39",
+  "task_id": "server-secret",
   "token_budget": 8000,
-  "tokens_used": 721,
+  "tokens_used": 2800,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement cbcl-crypto-bip39 (REQ-002). Encode 33 bits of entropy\n     (three 11-bit word indices) to a 3-word phrase from the BIP39 English\n     wordlist\n     the wordlist. No checksum (per spec: not applicable for 3-word phrases).\n     Ship priv/bip39-english.txt and load at module init.",
-      "token_cost": 72,
+      "content": "Implement server_secret lifecycle (REQ-014, TEST-055..057). On first\n     start: generate 32 CSPRNG bytes, persist to the configured secret\n     store (default: priv/server-secret.bin with 0600 permissions\n     for HSM/Vault later). On restart: load existing secret\n     if the file is missing — refuse to start with a clear error. Expose a\n     gen_server (or similar) that hands out k_mnemonic and k_audit via\n     cbcl-crypto-subkeys at startup, then scrubs server_secret from its\n     state so that only the derived subkeys remain in memory.",
+      "token_cost": 136,
       "priority": "PlanMeta"
     },
     {
@@ -62,8 +62,14 @@
       "content": "Modified 3 files (+158, -16): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-ed25519.lfe, apps/cbcl_router/test/cbcl-crypto-ed25519-tests.lfe",
       "token_cost": 42,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-core-bip39-changes",
+      "content": "Modified 4 files (+2603, -19): .hence/context-manifest.json, apps/cbcl_router/priv/bip39-english.txt, apps/cbcl_router/src/crypto_core/cbcl-crypto-bip39.lfe, apps/cbcl_router/test/cbcl-crypto-bip39-tests.lfe",
+      "token_cost": 51,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T01:29:57Z"
+  "constructed_at": "2026-04-25T01:47:15Z"
 }
