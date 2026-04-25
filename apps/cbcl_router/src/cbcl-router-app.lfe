@@ -39,6 +39,8 @@
                                      'cbcl-auth-shell-admin-handler '())
                               (tuple "/admin/v1/agents"
                                      'cbcl-auth-shell-admin-handler '())
+                              (tuple "/metrics"
+                                     'cbcl-auth-shell-metrics-handler '())
                               (tuple "/healthz"
                                      'cbcl-health-handler '(healthz))
                               (tuple "/readyz"
@@ -46,6 +48,9 @@
          (sup-result (cbcl-router-sup:start_link)))
     (case sup-result
       ((tuple 'ok sup-pid)
+       ;; Register Prometheus metrics before accepting traffic so the first
+       ;; observation can't lose a counter to declare-after-inc races.
+       (cbcl-auth-shell-observability:setup)
        ;; Bootstrap admin must be registered before accepting requests (REQ-013).
        (case (cbcl-auth-shell-bootstrap-admin:init)
          ('ok
