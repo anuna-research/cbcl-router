@@ -56,7 +56,7 @@
          (tuple 'ok state)))
       ((tuple 'error reason)
        (logger:error "server_secret could not be loaded from ~s: ~p" (list path reason))
-       (tuple 'stop (tuple 'server_secret_load_error reason))))))
+       (tuple 'stop 'normal)))))
 
 (defun handle_call (req _from state)
   (case req

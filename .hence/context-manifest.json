@@ -1,12 +1,12 @@
 {
-  "task_id": "capability-enforcement",
+  "task_id": "tests-server-secret-router-keypair",
   "token_budget": 8000,
-  "tokens_used": 694,
+  "tokens_used": 1200,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement capability enforcement for admin APIs (REQ-016,\n     TEST-052..054). Every admin endpoint requires a session token whose\n     subject has the 'admin' capability in the current registry entry.\n     Capabilities are read fresh from the registry on EVERY request — a\n     downgraded admin loses capability on the next call even if their\n     session token is still valid (TEST-054). Integrates with\n     shell-session-token + shell-registry.",
-      "token_cost": 112,
+      "content": "Implement TEST-055..059 — server_secret persistence + refusal to\n     start without it, router keypair persistence, router public key in\n     enrollment ack, and session JWT verifiable with router public key.",
+      "token_cost": 52,
       "priority": "PlanMeta"
     },
     {
@@ -71,12 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T04:09:48Z",
-  "task_output": {
-    "files_created": [
-      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-capability.lfe",
-      "apps/cbcl_router/test/cbcl-auth-shell-capability-tests.lfe"
-    ],
-    "implements": ["REQ-016", "TEST-052", "TEST-053", "TEST-054"]
-  }
+  "constructed_at": "2026-04-25T04:38:00Z"
 }

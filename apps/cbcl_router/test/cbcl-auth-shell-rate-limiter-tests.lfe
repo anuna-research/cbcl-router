@@ -56,7 +56,7 @@
            (now      (cbcl-auth-shell-clock:now-ms)))
       ;; Cooldown must be ~15 min (900 000 ms) from now, within 5 s tolerance
       (is (>= until (- (+ now 900000) 5000)))
-      (is (<= until (+ (+ now 900000) 5000)))
+      (is (=< until (+ (+ now 900000) 5000)))
       ;; All further calls stay blocked for the cooldown duration
       (let ((result2 (cbcl-auth-shell-rate-limiter:check_and_bump 'enroll_fail agent)))
         (is (=:= 'error (element 1 result2)))
