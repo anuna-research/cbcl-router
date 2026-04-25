@@ -38,10 +38,10 @@
 (defun timestamp-skew-seconds () 60)
 (defun payload-aad () #"cbcl-enrollment-payload-v1")
 (defun ack-aad     () #"cbcl-enrollment-ack-v1")
-(defun payload-nonce () (binary:copy #"\x00" 12))
+(defun payload-nonce () (binary:copy (binary 0) 12))
 (defun ack-nonce ()
   ;; <<0:88, 1:8>> — 12 bytes with last byte = 0x01
-  (erlang:iolist_to_binary (list (binary:copy #"\x00" 11) #"\x01")))
+  (erlang:iolist_to_binary (list (binary:copy (binary 0) 11) (binary 1))))
 
 ;;; -------------------------------------------------------------------------
 ;;; Public API
@@ -191,7 +191,7 @@
     (case (cbcl-auth-shell-registry:register agent-id pubkey metadata)
       ((tuple 'error reason)
         (tuple 'error 'REGISTRATION_FAILED reason))
-      ('ok
+      (_ok-result
         (audit 'agent_enrolled agent-id pubkey)
         (let* ((router-pk (cbcl-auth-shell-router-keypair:public-key))
                (ack-bytes (encode-ack agent-id now router-pk))

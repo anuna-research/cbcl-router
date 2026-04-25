@@ -37,7 +37,7 @@
 (defun m-point ()
   (case (erlang:get 'cbcl_spake2_M)
     ('undefined
-      (let ((pt (enacl:ristretto255_from_hash
+      (let ((pt (cbcl_ristretto:from_hash
                   (crypto:hash 'sha512
                     #"SPAKE2 M Ristretto Curve25519 SHA-512 Hash v1"))))
         (erlang:put 'cbcl_spake2_M pt)
@@ -47,7 +47,7 @@
 (defun n-point ()
   (case (erlang:get 'cbcl_spake2_N)
     ('undefined
-      (let ((pt (enacl:ristretto255_from_hash
+      (let ((pt (cbcl_ristretto:from_hash
                   (crypto:hash 'sha512
                     #"SPAKE2 N Ristretto Curve25519 SHA-512 Hash v1"))))
         (erlang:put 'cbcl_spake2_N pt)
@@ -60,13 +60,13 @@
 
 (defun hkdf-sha256 (ikm salt info len)
   (let* ((salt-key (if (=:= salt #"")
-                     (binary:copy #"\x00" 32)
+                     (binary:copy (binary 0) 32)
                      salt))
          (prk  (crypto:mac 'hmac 'sha256 salt-key ikm))
          (t1   (crypto:mac 'hmac 'sha256 prk
-                 (erlang:iolist_to_binary (list info #"\x01"))))
+                 (erlang:iolist_to_binary (list info (binary 1)))))
          (t2   (crypto:mac 'hmac 'sha256 prk
-                 (erlang:iolist_to_binary (list t1 info #"\x02"))))
+                 (erlang:iolist_to_binary (list t1 info (binary 2)))))
          (okm  (erlang:iolist_to_binary (list t1 t2))))
     (binary:part okm 0 len)))
 
@@ -83,7 +83,7 @@
                                 #"CBCL-enrollment-v1"
                                 #"cbcl-spake2-password-v1"
                                 64))
-         (w-scalar (enacl:ristretto255_scalar_reduce w-bytes)))
+         (w-scalar (cbcl_ristretto:scalar_reduce w-bytes)))
     (tuple w-scalar w-bytes)))
 
 ;;; -------------------------------------------------------------------------
@@ -149,7 +149,7 @@
          (w-pair    (derive-w pw-bytes))
          (w-scalar  (element 1 w-pair))
          (w-bytes   (element 2 w-pair))
-         (x-scalar  (enacl:ristretto255_scalar_reduce eph-bytes)))
+         (x-scalar  (cbcl_ristretto:scalar_reduce eph-bytes)))
     (tuple 'initiator 'step0 w-scalar w-bytes x-scalar agent-id id-b)))
 
 (defun init-responder (password-map)
@@ -161,7 +161,7 @@
          (w-pair    (derive-w pw-bytes))
          (w-scalar  (element 1 w-pair))
          (w-bytes   (element 2 w-pair))
-         (y-scalar  (enacl:ristretto255_scalar_reduce eph-bytes)))
+         (y-scalar  (cbcl_ristretto:scalar_reduce eph-bytes)))
     (tuple 'responder 'step0 w-scalar w-bytes y-scalar agent-id id-b)))
 
 ;;; -------------------------------------------------------------------------
@@ -173,9 +173,9 @@
 
     ;; --- Initiator step0: ignore msg, emit msg_A = x*B + w*M ---
     ((tuple 'initiator 'step0 w w-bytes x agent-id id-b)
-      (let* ((x-b   (enacl:scalarmult_ristretto255_base x))
-             (w-m   (enacl:scalarmult_ristretto255 w (m-point)))
-             (msg-a (enacl:ristretto255_add x-b w-m)))
+      (let* ((x-b   (cbcl_ristretto:scalarmult_base x))
+             (w-m   (cbcl_ristretto:scalarmult w (m-point)))
+             (msg-a (cbcl_ristretto:add x-b w-m)))
         (tuple 'ok msg-a
           (tuple 'initiator 'step1 w w-bytes x msg-a agent-id id-b))))
 
@@ -184,9 +184,9 @@
       (try
         (let* ((msg-b      msg)
                ;; K_spake2 = x * (msg_B - w*N)
-               (w-n        (enacl:scalarmult_ristretto255 w (n-point)))
-               (msg-b-adj  (enacl:ristretto255_sub msg-b w-n))
-               (k-spake2   (enacl:scalarmult_ristretto255 x msg-b-adj))
+               (w-n        (cbcl_ristretto:scalarmult w (n-point)))
+               (msg-b-adj  (cbcl_ristretto:sub msg-b w-n))
+               (k-spake2   (cbcl_ristretto:scalarmult x msg-b-adj))
                (transcript (compute-transcript agent-id id-b msg-a msg-b k-spake2 w-bytes))
                (k          (derive-session-key transcript))
                (mac-a      (compute-mac-a k transcript)))
@@ -205,13 +205,13 @@
       (try
         (let* ((msg-a      msg)
                ;; msg_B = y*B + w*N
-               (y-b        (enacl:scalarmult_ristretto255_base y))
-               (w-n        (enacl:scalarmult_ristretto255 w (n-point)))
-               (msg-b      (enacl:ristretto255_add y-b w-n))
+               (y-b        (cbcl_ristretto:scalarmult_base y))
+               (w-n        (cbcl_ristretto:scalarmult w (n-point)))
+               (msg-b      (cbcl_ristretto:add y-b w-n))
                ;; K_spake2 = y * (msg_A - w*M)
-               (w-m        (enacl:scalarmult_ristretto255 w (m-point)))
-               (msg-a-adj  (enacl:ristretto255_sub msg-a w-m))
-               (k-spake2   (enacl:scalarmult_ristretto255 y msg-a-adj))
+               (w-m        (cbcl_ristretto:scalarmult w (m-point)))
+               (msg-a-adj  (cbcl_ristretto:sub msg-a w-m))
+               (k-spake2   (cbcl_ristretto:scalarmult y msg-a-adj))
                (transcript (compute-transcript agent-id id-b msg-a msg-b k-spake2 w-bytes))
                (k          (derive-session-key transcript))
                (mac-b      (compute-mac-b k transcript)))

@@ -71,7 +71,7 @@
 (defun do-issue-mnemonic (req admin-id agent-id ttl rotation)
   ;; Per-admin rate limit (NFR-005 / spec issue_mnemonic gate).
   (case (catch (cbcl-auth-shell-rate-limiter:check_and_bump
-                 'admin_issue_mnemonic admin-id))
+                 'issue_mnemonic admin-id))
     (`#('error 'rate_limit_exceeded)
       (reply-json req 429 (map 'error #"RATE_LIMITED")))
     (_ 'ok))
