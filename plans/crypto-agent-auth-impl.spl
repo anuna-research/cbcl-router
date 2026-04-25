@@ -1065,3 +1065,11 @@
 (claims agent:claude
   :at "2026-04-25T10:37:13Z"
   (given completed-tests-integration-e2e))
+
+(claims agent:claude
+  :at "2026-04-25T10:37:13Z"
+  (given completed-tests-integration-e2e))
+
+(claims agent:claude
+  :at "2026-04-25T10:38:09Z"
+  (given completed-tests-nfr-performance))
