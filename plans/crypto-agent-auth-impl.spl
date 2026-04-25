@@ -1033,3 +1033,11 @@
 (claims agent:claude
   :at "2026-04-25T10:32:07Z"
   (given completed-observability))
+
+(claims agent:claude
+  :at "2026-04-25T10:32:07Z"
+  (given completed-observability))
+
+(claims agent:claude
+  :at "2026-04-25T10:33:52Z"
+  (given completed-tests-auth-path))
