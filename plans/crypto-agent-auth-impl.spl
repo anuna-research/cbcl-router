@@ -1057,3 +1057,11 @@
 (claims agent:claude
   :at "2026-04-25T10:36:02Z"
   (given completed-tests-rotation-rate-admin))
+
+(claims agent:claude
+  :at "2026-04-25T10:36:02Z"
+  (given completed-tests-rotation-rate-admin))
+
+(claims agent:claude
+  :at "2026-04-25T10:37:13Z"
+  (given completed-tests-integration-e2e))
