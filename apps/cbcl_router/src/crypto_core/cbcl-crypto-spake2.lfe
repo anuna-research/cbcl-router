@@ -73,14 +73,14 @@
 ;;; -------------------------------------------------------------------------
 ;;; Password scalar (REQ-005)
 ;;; -------------------------------------------------------------------------
-;;; w_bytes = HKDF(ikm=word_index_bytes, salt="cbcl-spake2-salt-v1",
+;;; w_bytes = HKDF(ikm=word_index_bytes, salt="CBCL-enrollment-v1",
 ;;;                info="cbcl-spake2-password-v1", len=64)
 ;;; w       = w_bytes mod L  (Ristretto255 group order)
 ;;; Reducing 64 uniform bytes mod L gives bias < 2^-128.
 
 (defun derive-w (password-bytes)
   (let* ((w-bytes  (hkdf-sha256 password-bytes
-                                #"cbcl-spake2-salt-v1"
+                                #"CBCL-enrollment-v1"
                                 #"cbcl-spake2-password-v1"
                                 64))
          (w-scalar (enacl:ristretto255_scalar_reduce w-bytes)))
