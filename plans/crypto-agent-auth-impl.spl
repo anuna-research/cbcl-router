@@ -1017,3 +1017,7 @@
 (claims agent:claude
   :at "2026-04-25T10:21:49Z"
   (given completed-shell-enrollment-session))
+
+(claims agent:claude
+  :at "2026-04-25T10:25:20Z"
+  (given completed-tests-enrollment-path))
