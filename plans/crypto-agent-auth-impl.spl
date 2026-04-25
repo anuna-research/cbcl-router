@@ -1005,3 +1005,932 @@
 (claims agent:security
   :at "2026-04-24T22:47:00Z"
   (given phase2-gate-passed))
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-24T23:41:12Z"
+  (given delegated-v1-deps-and-layout-to-agent:claude)
+  (given (during (leased-v1-deps-and-layout) (moment "2026-04-24T23:41:12Z") (moment "2026-04-25T00:11:12Z")))
+  (given claim-v1-deps-and-layout-by-claude)
+  (normally r-cl-state-v1-deps-and-layout-by-claude claim-v1-deps-and-layout-by-claude state-claimed-v1-deps-and-layout-by-claude)
+  (normally r-cl-chain-v1-deps-and-layout-by-claude state-claimed-v1-deps-and-layout-by-claude claimed-deps-and-layout)
+)
+
+;; Propagation rules: failures in 'deps-and-layout' block downstream tasks
+(normally r-propagate-boundary-enforcement-from-deps-and-layout-failed failed-deps-and-layout upstream-blocked-boundary-enforcement)
+(normally r-propagate-boundary-enforcement-from-deps-and-layout-permanently-failed permanently-failed-deps-and-layout upstream-blocked-boundary-enforcement)
+(normally r-propagate-boundary-enforcement-from-deps-and-layout-stale-v1 stale-v1-deps-and-layout upstream-blocked-boundary-enforcement)
+(normally r-propagate-boundary-enforcement-from-deps-and-layout-timeout-v1 timeout-v1-deps-and-layout upstream-blocked-boundary-enforcement)
+(normally r-propagate-boundary-enforcement-from-deps-and-layout-blocked upstream-blocked-deps-and-layout upstream-blocked-boundary-enforcement)
+(normally r-propagate-shell-entropy-clock-from-deps-and-layout-failed failed-deps-and-layout upstream-blocked-shell-entropy-clock)
+(normally r-propagate-shell-entropy-clock-from-deps-and-layout-permanently-failed permanently-failed-deps-and-layout upstream-blocked-shell-entropy-clock)
+(normally r-propagate-shell-entropy-clock-from-deps-and-layout-stale-v1 stale-v1-deps-and-layout upstream-blocked-shell-entropy-clock)
+(normally r-propagate-shell-entropy-clock-from-deps-and-layout-timeout-v1 timeout-v1-deps-and-layout upstream-blocked-shell-entropy-clock)
+(normally r-propagate-shell-entropy-clock-from-deps-and-layout-blocked upstream-blocked-deps-and-layout upstream-blocked-shell-entropy-clock)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-core-aead-from-boundary-enforcement-blocked upstream-blocked-boundary-enforcement upstream-blocked-core-aead)
+(normally r-propagate-core-bip39-from-boundary-enforcement-blocked upstream-blocked-boundary-enforcement upstream-blocked-core-bip39)
+(normally r-propagate-core-ed25519-from-boundary-enforcement-blocked upstream-blocked-boundary-enforcement upstream-blocked-core-ed25519)
+(normally r-propagate-core-spake2-from-boundary-enforcement-blocked upstream-blocked-boundary-enforcement upstream-blocked-core-spake2)
+(normally r-propagate-core-subkeys-macs-from-boundary-enforcement-blocked upstream-blocked-boundary-enforcement upstream-blocked-core-subkeys-macs)
+(normally r-propagate-shell-challenge-store-from-shell-entropy-clock-blocked upstream-blocked-shell-entropy-clock upstream-blocked-shell-challenge-store)
+(normally r-propagate-shell-mnemonic-store-from-shell-entropy-clock-blocked upstream-blocked-shell-entropy-clock upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-rate-limiter-from-shell-entropy-clock-blocked upstream-blocked-shell-entropy-clock upstream-blocked-shell-rate-limiter)
+(normally r-propagate-shell-registry-from-shell-entropy-clock-blocked upstream-blocked-shell-entropy-clock upstream-blocked-shell-registry)
+(normally r-propagate-shell-enrollment-session-from-core-aead-blocked upstream-blocked-core-aead upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-crypto-core-from-core-aead-blocked upstream-blocked-core-aead upstream-blocked-tests-crypto-core)
+(normally r-propagate-shell-enrollment-session-from-core-bip39-blocked upstream-blocked-core-bip39 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-mnemonic-store-from-core-bip39-blocked upstream-blocked-core-bip39 upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-tests-crypto-core-from-core-bip39-blocked upstream-blocked-core-bip39 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-fuzzing-from-core-bip39-blocked upstream-blocked-core-bip39 upstream-blocked-tests-fuzzing)
+(normally r-propagate-core-challenge-msg-from-core-ed25519-blocked upstream-blocked-core-ed25519 upstream-blocked-core-challenge-msg)
+(normally r-propagate-router-keypair-from-core-ed25519-blocked upstream-blocked-core-ed25519 upstream-blocked-router-keypair)
+(normally r-propagate-tests-crypto-core-from-core-ed25519-blocked upstream-blocked-core-ed25519 upstream-blocked-tests-crypto-core)
+(normally r-propagate-shell-enrollment-session-from-core-spake2-blocked upstream-blocked-core-spake2 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-crypto-core-from-core-spake2-blocked upstream-blocked-core-spake2 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-fuzzing-from-core-spake2-blocked upstream-blocked-core-spake2 upstream-blocked-tests-fuzzing)
+(normally r-propagate-server-secret-from-core-subkeys-macs-blocked upstream-blocked-core-subkeys-macs upstream-blocked-server-secret)
+(normally r-propagate-shell-audit-log-from-core-subkeys-macs-blocked upstream-blocked-core-subkeys-macs upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-mnemonic-store-from-core-subkeys-macs-blocked upstream-blocked-core-subkeys-macs upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-tests-crypto-core-from-core-subkeys-macs-blocked upstream-blocked-core-subkeys-macs upstream-blocked-tests-crypto-core)
+(normally r-propagate-http-endpoints-from-shell-challenge-store-blocked upstream-blocked-shell-challenge-store upstream-blocked-http-endpoints)
+(normally r-propagate-tests-auth-path-from-shell-challenge-store-blocked upstream-blocked-shell-challenge-store upstream-blocked-tests-auth-path)
+(normally r-propagate-admin-apis-from-shell-mnemonic-store-blocked upstream-blocked-shell-mnemonic-store upstream-blocked-admin-apis)
+(normally r-propagate-shell-enrollment-session-from-shell-mnemonic-store-blocked upstream-blocked-shell-mnemonic-store upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-enrollment-path-from-shell-mnemonic-store-blocked upstream-blocked-shell-mnemonic-store upstream-blocked-tests-enrollment-path)
+(normally r-propagate-http-endpoints-from-shell-rate-limiter-blocked upstream-blocked-shell-rate-limiter upstream-blocked-http-endpoints)
+(normally r-propagate-tests-rotation-rate-admin-from-shell-rate-limiter-blocked upstream-blocked-shell-rate-limiter upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-bootstrap-admin-from-shell-registry-blocked upstream-blocked-shell-registry upstream-blocked-bootstrap-admin)
+(normally r-propagate-capability-enforcement-from-shell-registry-blocked upstream-blocked-shell-registry upstream-blocked-capability-enforcement)
+(normally r-propagate-http-endpoints-from-shell-registry-blocked upstream-blocked-shell-registry upstream-blocked-http-endpoints)
+(normally r-propagate-shell-enrollment-session-from-shell-registry-blocked upstream-blocked-shell-registry upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-enrollment-path-from-shell-registry-blocked upstream-blocked-shell-registry upstream-blocked-tests-enrollment-path)
+(normally r-propagate-http-endpoints-from-shell-enrollment-session-blocked upstream-blocked-shell-enrollment-session upstream-blocked-http-endpoints)
+(normally r-propagate-tests-enrollment-path-from-shell-enrollment-session-blocked upstream-blocked-shell-enrollment-session upstream-blocked-tests-enrollment-path)
+(normally r-propagate-phase3-quality-gate-from-tests-crypto-core-blocked upstream-blocked-tests-crypto-core upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-fuzzing-blocked upstream-blocked-tests-fuzzing upstream-blocked-phase3-quality-gate)
+(normally r-propagate-http-endpoints-from-core-challenge-msg-blocked upstream-blocked-core-challenge-msg upstream-blocked-http-endpoints)
+(normally r-propagate-tests-crypto-core-from-core-challenge-msg-blocked upstream-blocked-core-challenge-msg upstream-blocked-tests-crypto-core)
+(normally r-propagate-shell-session-token-from-router-keypair-blocked upstream-blocked-router-keypair upstream-blocked-shell-session-token)
+(normally r-propagate-tests-server-secret-router-keypair-from-router-keypair-blocked upstream-blocked-router-keypair upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-shell-audit-log-from-server-secret-blocked upstream-blocked-server-secret upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-mnemonic-store-from-server-secret-blocked upstream-blocked-server-secret upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-tests-server-secret-router-keypair-from-server-secret-blocked upstream-blocked-server-secret upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-bootstrap-admin-from-shell-audit-log-blocked upstream-blocked-shell-audit-log upstream-blocked-bootstrap-admin)
+(normally r-propagate-observability-from-shell-audit-log-blocked upstream-blocked-shell-audit-log upstream-blocked-observability)
+(normally r-propagate-shell-enrollment-session-from-shell-audit-log-blocked upstream-blocked-shell-audit-log upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-audit-log-from-shell-audit-log-blocked upstream-blocked-shell-audit-log upstream-blocked-tests-audit-log)
+(normally r-propagate-admin-apis-from-http-endpoints-blocked upstream-blocked-http-endpoints upstream-blocked-admin-apis)
+(normally r-propagate-observability-from-http-endpoints-blocked upstream-blocked-http-endpoints upstream-blocked-observability)
+(normally r-propagate-tests-auth-path-from-http-endpoints-blocked upstream-blocked-http-endpoints upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-integration-e2e-from-http-endpoints-blocked upstream-blocked-http-endpoints upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-nfr-performance-from-http-endpoints-blocked upstream-blocked-http-endpoints upstream-blocked-tests-nfr-performance)
+(normally r-propagate-phase3-quality-gate-from-tests-auth-path-blocked upstream-blocked-tests-auth-path upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-tier1-review-from-admin-apis-blocked upstream-blocked-admin-apis upstream-blocked-phase3-tier1-review)
+(normally r-propagate-tests-integration-e2e-from-admin-apis-blocked upstream-blocked-admin-apis upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-rotation-rate-admin-from-admin-apis-blocked upstream-blocked-admin-apis upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-phase3-quality-gate-from-tests-enrollment-path-blocked upstream-blocked-tests-enrollment-path upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-rotation-rate-admin-blocked upstream-blocked-tests-rotation-rate-admin upstream-blocked-phase3-quality-gate)
+(normally r-propagate-admin-apis-from-bootstrap-admin-blocked upstream-blocked-bootstrap-admin upstream-blocked-admin-apis)
+(normally r-propagate-tests-integration-e2e-from-bootstrap-admin-blocked upstream-blocked-bootstrap-admin upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-rotation-rate-admin-from-bootstrap-admin-blocked upstream-blocked-bootstrap-admin upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-admin-apis-from-capability-enforcement-blocked upstream-blocked-capability-enforcement upstream-blocked-admin-apis)
+(normally r-propagate-tests-rotation-rate-admin-from-capability-enforcement-blocked upstream-blocked-capability-enforcement upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-capability-enforcement-from-shell-session-token-blocked upstream-blocked-shell-session-token upstream-blocked-capability-enforcement)
+(normally r-propagate-http-endpoints-from-shell-session-token-blocked upstream-blocked-shell-session-token upstream-blocked-http-endpoints)
+(normally r-propagate-tests-auth-path-from-shell-session-token-blocked upstream-blocked-shell-session-token upstream-blocked-tests-auth-path)
+(normally r-propagate-phase3-quality-gate-from-tests-server-secret-router-keypair-blocked upstream-blocked-tests-server-secret-router-keypair upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-tier1-review-from-observability-blocked upstream-blocked-observability upstream-blocked-phase3-tier1-review)
+(normally r-propagate-tests-integration-e2e-from-observability-blocked upstream-blocked-observability upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-nfr-performance-from-observability-blocked upstream-blocked-observability upstream-blocked-tests-nfr-performance)
+(normally r-propagate-phase3-quality-gate-from-tests-audit-log-blocked upstream-blocked-tests-audit-log upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-tier1-review-from-tests-integration-e2e-blocked upstream-blocked-tests-integration-e2e upstream-blocked-phase3-tier1-review)
+(normally r-propagate-phase3-quality-gate-from-tests-nfr-performance-blocked upstream-blocked-tests-nfr-performance upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-phase3-tier1-review-blocked upstream-blocked-phase3-tier1-review upstream-blocked-phase3-quality-gate)
+
+(claims agent:claude
+  :at "2026-04-24T23:43:35Z"
+  (given completed-deps-and-layout))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-24T23:43:39Z"
+  (given completed-deps-and-layout)
+  (given eval-result-v1-deps-and-layout-by-claude)
+  (given eval-confidence-v1-deps-and-layout-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-24T23:43:44Z"
+  (given delegated-v1-shell-entropy-clock-to-agent:claude)
+  (given (during (leased-v1-shell-entropy-clock) (moment "2026-04-24T23:43:44Z") (moment "2026-04-25T00:13:44Z")))
+  (given claim-v1-shell-entropy-clock-by-claude)
+  (normally r-cl-state-v1-shell-entropy-clock-by-claude claim-v1-shell-entropy-clock-by-claude state-claimed-v1-shell-entropy-clock-by-claude)
+  (normally r-cl-chain-v1-shell-entropy-clock-by-claude state-claimed-v1-shell-entropy-clock-by-claude claimed-shell-entropy-clock)
+)
+
+;; Propagation rules: failures in 'shell-entropy-clock' block downstream tasks
+(normally r-propagate-shell-challenge-store-from-shell-entropy-clock-failed failed-shell-entropy-clock upstream-blocked-shell-challenge-store)
+(normally r-propagate-shell-challenge-store-from-shell-entropy-clock-permanently-failed permanently-failed-shell-entropy-clock upstream-blocked-shell-challenge-store)
+(normally r-propagate-shell-challenge-store-from-shell-entropy-clock-stale-v1 stale-v1-shell-entropy-clock upstream-blocked-shell-challenge-store)
+(normally r-propagate-shell-challenge-store-from-shell-entropy-clock-timeout-v1 timeout-v1-shell-entropy-clock upstream-blocked-shell-challenge-store)
+(normally r-propagate-shell-mnemonic-store-from-shell-entropy-clock-failed failed-shell-entropy-clock upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-shell-entropy-clock-permanently-failed permanently-failed-shell-entropy-clock upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-shell-entropy-clock-stale-v1 stale-v1-shell-entropy-clock upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-shell-entropy-clock-timeout-v1 timeout-v1-shell-entropy-clock upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-rate-limiter-from-shell-entropy-clock-failed failed-shell-entropy-clock upstream-blocked-shell-rate-limiter)
+(normally r-propagate-shell-rate-limiter-from-shell-entropy-clock-permanently-failed permanently-failed-shell-entropy-clock upstream-blocked-shell-rate-limiter)
+(normally r-propagate-shell-rate-limiter-from-shell-entropy-clock-stale-v1 stale-v1-shell-entropy-clock upstream-blocked-shell-rate-limiter)
+(normally r-propagate-shell-rate-limiter-from-shell-entropy-clock-timeout-v1 timeout-v1-shell-entropy-clock upstream-blocked-shell-rate-limiter)
+(normally r-propagate-shell-registry-from-shell-entropy-clock-failed failed-shell-entropy-clock upstream-blocked-shell-registry)
+(normally r-propagate-shell-registry-from-shell-entropy-clock-permanently-failed permanently-failed-shell-entropy-clock upstream-blocked-shell-registry)
+(normally r-propagate-shell-registry-from-shell-entropy-clock-stale-v1 stale-v1-shell-entropy-clock upstream-blocked-shell-registry)
+(normally r-propagate-shell-registry-from-shell-entropy-clock-timeout-v1 timeout-v1-shell-entropy-clock upstream-blocked-shell-registry)
+
+(claims agent:claude
+  :at "2026-04-24T23:44:55Z"
+  (given completed-shell-entropy-clock))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-24T23:44:59Z"
+  (given completed-shell-entropy-clock)
+  (given eval-result-v1-shell-entropy-clock-by-claude)
+  (given eval-confidence-v1-shell-entropy-clock-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-24T23:45:04Z"
+  (given delegated-v1-shell-rate-limiter-to-agent:claude)
+  (given (during (leased-v1-shell-rate-limiter) (moment "2026-04-24T23:45:04Z") (moment "2026-04-25T00:15:04Z")))
+  (given claim-v1-shell-rate-limiter-by-claude)
+  (normally r-cl-state-v1-shell-rate-limiter-by-claude claim-v1-shell-rate-limiter-by-claude state-claimed-v1-shell-rate-limiter-by-claude)
+  (normally r-cl-chain-v1-shell-rate-limiter-by-claude state-claimed-v1-shell-rate-limiter-by-claude claimed-shell-rate-limiter)
+)
+
+;; Propagation rules: failures in 'shell-rate-limiter' block downstream tasks
+(normally r-propagate-http-endpoints-from-shell-rate-limiter-failed failed-shell-rate-limiter upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-rate-limiter-permanently-failed permanently-failed-shell-rate-limiter upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-rate-limiter-stale-v1 stale-v1-shell-rate-limiter upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-rate-limiter-timeout-v1 timeout-v1-shell-rate-limiter upstream-blocked-http-endpoints)
+(normally r-propagate-tests-rotation-rate-admin-from-shell-rate-limiter-failed failed-shell-rate-limiter upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-shell-rate-limiter-permanently-failed permanently-failed-shell-rate-limiter upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-shell-rate-limiter-stale-v1 stale-v1-shell-rate-limiter upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-shell-rate-limiter-timeout-v1 timeout-v1-shell-rate-limiter upstream-blocked-tests-rotation-rate-admin)
+
+(claims agent:claude
+  :at "2026-04-24T23:53:02Z"
+  (given completed-shell-rate-limiter))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-24T23:53:06Z"
+  (given completed-shell-rate-limiter)
+  (given eval-result-v1-shell-rate-limiter-by-claude)
+  (given eval-confidence-v1-shell-rate-limiter-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-24T23:53:11Z"
+  (given delegated-v1-boundary-enforcement-to-agent:claude)
+  (given (during (leased-v1-boundary-enforcement) (moment "2026-04-24T23:53:11Z") (moment "2026-04-25T00:23:11Z")))
+  (given claim-v1-boundary-enforcement-by-claude)
+  (normally r-cl-state-v1-boundary-enforcement-by-claude claim-v1-boundary-enforcement-by-claude state-claimed-v1-boundary-enforcement-by-claude)
+  (normally r-cl-chain-v1-boundary-enforcement-by-claude state-claimed-v1-boundary-enforcement-by-claude claimed-boundary-enforcement)
+)
+
+;; Propagation rules: failures in 'boundary-enforcement' block downstream tasks
+(normally r-propagate-core-aead-from-boundary-enforcement-failed failed-boundary-enforcement upstream-blocked-core-aead)
+(normally r-propagate-core-aead-from-boundary-enforcement-permanently-failed permanently-failed-boundary-enforcement upstream-blocked-core-aead)
+(normally r-propagate-core-aead-from-boundary-enforcement-stale-v1 stale-v1-boundary-enforcement upstream-blocked-core-aead)
+(normally r-propagate-core-aead-from-boundary-enforcement-timeout-v1 timeout-v1-boundary-enforcement upstream-blocked-core-aead)
+(normally r-propagate-core-bip39-from-boundary-enforcement-failed failed-boundary-enforcement upstream-blocked-core-bip39)
+(normally r-propagate-core-bip39-from-boundary-enforcement-permanently-failed permanently-failed-boundary-enforcement upstream-blocked-core-bip39)
+(normally r-propagate-core-bip39-from-boundary-enforcement-stale-v1 stale-v1-boundary-enforcement upstream-blocked-core-bip39)
+(normally r-propagate-core-bip39-from-boundary-enforcement-timeout-v1 timeout-v1-boundary-enforcement upstream-blocked-core-bip39)
+(normally r-propagate-core-ed25519-from-boundary-enforcement-failed failed-boundary-enforcement upstream-blocked-core-ed25519)
+(normally r-propagate-core-ed25519-from-boundary-enforcement-permanently-failed permanently-failed-boundary-enforcement upstream-blocked-core-ed25519)
+(normally r-propagate-core-ed25519-from-boundary-enforcement-stale-v1 stale-v1-boundary-enforcement upstream-blocked-core-ed25519)
+(normally r-propagate-core-ed25519-from-boundary-enforcement-timeout-v1 timeout-v1-boundary-enforcement upstream-blocked-core-ed25519)
+(normally r-propagate-core-spake2-from-boundary-enforcement-failed failed-boundary-enforcement upstream-blocked-core-spake2)
+(normally r-propagate-core-spake2-from-boundary-enforcement-permanently-failed permanently-failed-boundary-enforcement upstream-blocked-core-spake2)
+(normally r-propagate-core-spake2-from-boundary-enforcement-stale-v1 stale-v1-boundary-enforcement upstream-blocked-core-spake2)
+(normally r-propagate-core-spake2-from-boundary-enforcement-timeout-v1 timeout-v1-boundary-enforcement upstream-blocked-core-spake2)
+(normally r-propagate-core-subkeys-macs-from-boundary-enforcement-failed failed-boundary-enforcement upstream-blocked-core-subkeys-macs)
+(normally r-propagate-core-subkeys-macs-from-boundary-enforcement-permanently-failed permanently-failed-boundary-enforcement upstream-blocked-core-subkeys-macs)
+(normally r-propagate-core-subkeys-macs-from-boundary-enforcement-stale-v1 stale-v1-boundary-enforcement upstream-blocked-core-subkeys-macs)
+(normally r-propagate-core-subkeys-macs-from-boundary-enforcement-timeout-v1 timeout-v1-boundary-enforcement upstream-blocked-core-subkeys-macs)
+
+(claims agent:claude
+  :at "2026-04-24T23:59:22Z"
+  (given completed-boundary-enforcement))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-24T23:59:26Z"
+  (given completed-boundary-enforcement)
+  (given eval-result-v1-boundary-enforcement-by-claude)
+  (given eval-confidence-v1-boundary-enforcement-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-24T23:59:31Z"
+  (given delegated-v1-core-subkeys-macs-to-agent:claude)
+  (given (during (leased-v1-core-subkeys-macs) (moment "2026-04-24T23:59:31Z") (moment "2026-04-25T00:29:31Z")))
+  (given claim-v1-core-subkeys-macs-by-claude)
+  (normally r-cl-state-v1-core-subkeys-macs-by-claude claim-v1-core-subkeys-macs-by-claude state-claimed-v1-core-subkeys-macs-by-claude)
+  (normally r-cl-chain-v1-core-subkeys-macs-by-claude state-claimed-v1-core-subkeys-macs-by-claude claimed-core-subkeys-macs)
+)
+
+;; Propagation rules: failures in 'core-subkeys-macs' block downstream tasks
+(normally r-propagate-server-secret-from-core-subkeys-macs-failed failed-core-subkeys-macs upstream-blocked-server-secret)
+(normally r-propagate-server-secret-from-core-subkeys-macs-permanently-failed permanently-failed-core-subkeys-macs upstream-blocked-server-secret)
+(normally r-propagate-server-secret-from-core-subkeys-macs-stale-v1 stale-v1-core-subkeys-macs upstream-blocked-server-secret)
+(normally r-propagate-server-secret-from-core-subkeys-macs-timeout-v1 timeout-v1-core-subkeys-macs upstream-blocked-server-secret)
+(normally r-propagate-shell-audit-log-from-core-subkeys-macs-failed failed-core-subkeys-macs upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-audit-log-from-core-subkeys-macs-permanently-failed permanently-failed-core-subkeys-macs upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-audit-log-from-core-subkeys-macs-stale-v1 stale-v1-core-subkeys-macs upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-audit-log-from-core-subkeys-macs-timeout-v1 timeout-v1-core-subkeys-macs upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-mnemonic-store-from-core-subkeys-macs-failed failed-core-subkeys-macs upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-core-subkeys-macs-permanently-failed permanently-failed-core-subkeys-macs upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-core-subkeys-macs-stale-v1 stale-v1-core-subkeys-macs upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-core-subkeys-macs-timeout-v1 timeout-v1-core-subkeys-macs upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-tests-crypto-core-from-core-subkeys-macs-failed failed-core-subkeys-macs upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-subkeys-macs-permanently-failed permanently-failed-core-subkeys-macs upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-subkeys-macs-stale-v1 stale-v1-core-subkeys-macs upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-subkeys-macs-timeout-v1 timeout-v1-core-subkeys-macs upstream-blocked-tests-crypto-core)
+
+(claims agent:claude
+  :at "2026-04-25T00:06:45Z"
+  (given completed-core-subkeys-macs))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T00:06:49Z"
+  (given completed-core-subkeys-macs)
+  (given eval-result-v1-core-subkeys-macs-by-claude)
+  (given eval-confidence-v1-core-subkeys-macs-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T00:06:54Z"
+  (given delegated-v1-core-spake2-to-agent:claude)
+  (given (during (leased-v1-core-spake2) (moment "2026-04-25T00:06:54Z") (moment "2026-04-25T00:36:54Z")))
+  (given claim-v1-core-spake2-by-claude)
+  (normally r-cl-state-v1-core-spake2-by-claude claim-v1-core-spake2-by-claude state-claimed-v1-core-spake2-by-claude)
+  (normally r-cl-chain-v1-core-spake2-by-claude state-claimed-v1-core-spake2-by-claude claimed-core-spake2)
+)
+
+;; Propagation rules: failures in 'core-spake2' block downstream tasks
+(normally r-propagate-shell-enrollment-session-from-core-spake2-failed failed-core-spake2 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-spake2-permanently-failed permanently-failed-core-spake2 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-spake2-stale-v1 stale-v1-core-spake2 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-spake2-timeout-v1 timeout-v1-core-spake2 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-crypto-core-from-core-spake2-failed failed-core-spake2 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-spake2-permanently-failed permanently-failed-core-spake2 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-spake2-stale-v1 stale-v1-core-spake2 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-spake2-timeout-v1 timeout-v1-core-spake2 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-fuzzing-from-core-spake2-failed failed-core-spake2 upstream-blocked-tests-fuzzing)
+(normally r-propagate-tests-fuzzing-from-core-spake2-permanently-failed permanently-failed-core-spake2 upstream-blocked-tests-fuzzing)
+(normally r-propagate-tests-fuzzing-from-core-spake2-stale-v1 stale-v1-core-spake2 upstream-blocked-tests-fuzzing)
+(normally r-propagate-tests-fuzzing-from-core-spake2-timeout-v1 timeout-v1-core-spake2 upstream-blocked-tests-fuzzing)
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T00:27:01Z"
+  (given failed-core-spake2)
+  (given eval-result-v1-core-spake2-by-claude)
+  (given eval-confidence-v1-core-spake2-0.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T00:27:06Z"
+  (given delegated-v1-shell-challenge-store-to-agent:claude)
+  (given (during (leased-v1-shell-challenge-store) (moment "2026-04-25T00:27:06Z") (moment "2026-04-25T00:57:06Z")))
+  (given claim-v1-shell-challenge-store-by-claude)
+  (normally r-cl-state-v1-shell-challenge-store-by-claude claim-v1-shell-challenge-store-by-claude state-claimed-v1-shell-challenge-store-by-claude)
+  (normally r-cl-chain-v1-shell-challenge-store-by-claude state-claimed-v1-shell-challenge-store-by-claude claimed-shell-challenge-store)
+)
+
+;; Propagation rules: failures in 'shell-challenge-store' block downstream tasks
+(normally r-propagate-http-endpoints-from-shell-challenge-store-failed failed-shell-challenge-store upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-challenge-store-permanently-failed permanently-failed-shell-challenge-store upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-challenge-store-stale-v1 stale-v1-shell-challenge-store upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-challenge-store-timeout-v1 timeout-v1-shell-challenge-store upstream-blocked-http-endpoints)
+(normally r-propagate-tests-auth-path-from-shell-challenge-store-failed failed-shell-challenge-store upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-auth-path-from-shell-challenge-store-permanently-failed permanently-failed-shell-challenge-store upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-auth-path-from-shell-challenge-store-stale-v1 stale-v1-shell-challenge-store upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-auth-path-from-shell-challenge-store-timeout-v1 timeout-v1-shell-challenge-store upstream-blocked-tests-auth-path)
+
+(claims agent:claude
+  :at "2026-04-25T00:34:29Z"
+  (given completed-shell-challenge-store))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T00:34:33Z"
+  (given completed-shell-challenge-store)
+  (given eval-result-v1-shell-challenge-store-by-claude)
+  (given eval-confidence-v1-shell-challenge-store-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T00:34:38Z"
+  (given delegated-v1-core-aead-to-agent:claude)
+  (given (during (leased-v1-core-aead) (moment "2026-04-25T00:34:38Z") (moment "2026-04-25T01:04:38Z")))
+  (given claim-v1-core-aead-by-claude)
+  (normally r-cl-state-v1-core-aead-by-claude claim-v1-core-aead-by-claude state-claimed-v1-core-aead-by-claude)
+  (normally r-cl-chain-v1-core-aead-by-claude state-claimed-v1-core-aead-by-claude claimed-core-aead)
+)
+
+;; Propagation rules: failures in 'core-aead' block downstream tasks
+(normally r-propagate-shell-enrollment-session-from-core-aead-failed failed-core-aead upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-aead-permanently-failed permanently-failed-core-aead upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-aead-stale-v1 stale-v1-core-aead upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-aead-timeout-v1 timeout-v1-core-aead upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-crypto-core-from-core-aead-failed failed-core-aead upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-aead-permanently-failed permanently-failed-core-aead upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-aead-stale-v1 stale-v1-core-aead upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-aead-timeout-v1 timeout-v1-core-aead upstream-blocked-tests-crypto-core)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T00:49:44Z"
+  (given (during (leased-v1-core-aead) (moment "2026-04-25T00:49:44Z") (moment "2026-04-25T01:19:44Z")))
+  (given lease-renewal-v1-core-aead-by-claude-r1)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:04:44Z"
+  (given (during (leased-v1-core-aead) (moment "2026-04-25T01:04:44Z") (moment "2026-04-25T01:34:44Z")))
+  (given lease-renewal-v1-core-aead-by-claude-r2)
+)
+
+(claims agent:claude
+  :at "2026-04-25T01:08:02Z"
+  (given completed-core-aead))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T01:08:06Z"
+  (given completed-core-aead)
+  (given eval-result-v1-core-aead-by-claude)
+  (given eval-confidence-v1-core-aead-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:08:11Z"
+  (given delegated-v1-shell-registry-to-agent:claude)
+  (given (during (leased-v1-shell-registry) (moment "2026-04-25T01:08:11Z") (moment "2026-04-25T01:38:11Z")))
+  (given claim-v1-shell-registry-by-claude)
+  (normally r-cl-state-v1-shell-registry-by-claude claim-v1-shell-registry-by-claude state-claimed-v1-shell-registry-by-claude)
+  (normally r-cl-chain-v1-shell-registry-by-claude state-claimed-v1-shell-registry-by-claude claimed-shell-registry)
+)
+
+;; Propagation rules: failures in 'shell-registry' block downstream tasks
+(normally r-propagate-bootstrap-admin-from-shell-registry-failed failed-shell-registry upstream-blocked-bootstrap-admin)
+(normally r-propagate-bootstrap-admin-from-shell-registry-permanently-failed permanently-failed-shell-registry upstream-blocked-bootstrap-admin)
+(normally r-propagate-bootstrap-admin-from-shell-registry-stale-v1 stale-v1-shell-registry upstream-blocked-bootstrap-admin)
+(normally r-propagate-bootstrap-admin-from-shell-registry-timeout-v1 timeout-v1-shell-registry upstream-blocked-bootstrap-admin)
+(normally r-propagate-capability-enforcement-from-shell-registry-failed failed-shell-registry upstream-blocked-capability-enforcement)
+(normally r-propagate-capability-enforcement-from-shell-registry-permanently-failed permanently-failed-shell-registry upstream-blocked-capability-enforcement)
+(normally r-propagate-capability-enforcement-from-shell-registry-stale-v1 stale-v1-shell-registry upstream-blocked-capability-enforcement)
+(normally r-propagate-capability-enforcement-from-shell-registry-timeout-v1 timeout-v1-shell-registry upstream-blocked-capability-enforcement)
+(normally r-propagate-http-endpoints-from-shell-registry-failed failed-shell-registry upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-registry-permanently-failed permanently-failed-shell-registry upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-registry-stale-v1 stale-v1-shell-registry upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-registry-timeout-v1 timeout-v1-shell-registry upstream-blocked-http-endpoints)
+(normally r-propagate-shell-enrollment-session-from-shell-registry-failed failed-shell-registry upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-registry-permanently-failed permanently-failed-shell-registry upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-registry-stale-v1 stale-v1-shell-registry upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-registry-timeout-v1 timeout-v1-shell-registry upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-enrollment-path-from-shell-registry-failed failed-shell-registry upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-registry-permanently-failed permanently-failed-shell-registry upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-registry-stale-v1 stale-v1-shell-registry upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-registry-timeout-v1 timeout-v1-shell-registry upstream-blocked-tests-enrollment-path)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:23:14Z"
+  (given (during (leased-v1-shell-registry) (moment "2026-04-25T01:23:14Z") (moment "2026-04-25T01:53:14Z")))
+  (given lease-renewal-v1-shell-registry-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T01:25:35Z"
+  (given completed-shell-registry))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T01:25:39Z"
+  (given completed-shell-registry)
+  (given eval-result-v1-shell-registry-by-claude)
+  (given eval-confidence-v1-shell-registry-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:25:44Z"
+  (given delegated-v1-core-ed25519-to-agent:claude)
+  (given (during (leased-v1-core-ed25519) (moment "2026-04-25T01:25:44Z") (moment "2026-04-25T01:55:44Z")))
+  (given claim-v1-core-ed25519-by-claude)
+  (normally r-cl-state-v1-core-ed25519-by-claude claim-v1-core-ed25519-by-claude state-claimed-v1-core-ed25519-by-claude)
+  (normally r-cl-chain-v1-core-ed25519-by-claude state-claimed-v1-core-ed25519-by-claude claimed-core-ed25519)
+)
+
+;; Propagation rules: failures in 'core-ed25519' block downstream tasks
+(normally r-propagate-core-challenge-msg-from-core-ed25519-failed failed-core-ed25519 upstream-blocked-core-challenge-msg)
+(normally r-propagate-core-challenge-msg-from-core-ed25519-permanently-failed permanently-failed-core-ed25519 upstream-blocked-core-challenge-msg)
+(normally r-propagate-core-challenge-msg-from-core-ed25519-stale-v1 stale-v1-core-ed25519 upstream-blocked-core-challenge-msg)
+(normally r-propagate-core-challenge-msg-from-core-ed25519-timeout-v1 timeout-v1-core-ed25519 upstream-blocked-core-challenge-msg)
+(normally r-propagate-router-keypair-from-core-ed25519-failed failed-core-ed25519 upstream-blocked-router-keypair)
+(normally r-propagate-router-keypair-from-core-ed25519-permanently-failed permanently-failed-core-ed25519 upstream-blocked-router-keypair)
+(normally r-propagate-router-keypair-from-core-ed25519-stale-v1 stale-v1-core-ed25519 upstream-blocked-router-keypair)
+(normally r-propagate-router-keypair-from-core-ed25519-timeout-v1 timeout-v1-core-ed25519 upstream-blocked-router-keypair)
+(normally r-propagate-tests-crypto-core-from-core-ed25519-failed failed-core-ed25519 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-ed25519-permanently-failed permanently-failed-core-ed25519 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-ed25519-stale-v1 stale-v1-core-ed25519 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-ed25519-timeout-v1 timeout-v1-core-ed25519 upstream-blocked-tests-crypto-core)
+
+(claims agent:claude
+  :at "2026-04-25T01:29:48Z"
+  (given completed-core-ed25519))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T01:29:52Z"
+  (given completed-core-ed25519)
+  (given eval-result-v1-core-ed25519-by-claude)
+  (given eval-confidence-v1-core-ed25519-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:29:57Z"
+  (given delegated-v1-core-bip39-to-agent:claude)
+  (given (during (leased-v1-core-bip39) (moment "2026-04-25T01:29:57Z") (moment "2026-04-25T01:59:57Z")))
+  (given claim-v1-core-bip39-by-claude)
+  (normally r-cl-state-v1-core-bip39-by-claude claim-v1-core-bip39-by-claude state-claimed-v1-core-bip39-by-claude)
+  (normally r-cl-chain-v1-core-bip39-by-claude state-claimed-v1-core-bip39-by-claude claimed-core-bip39)
+)
+
+;; Propagation rules: failures in 'core-bip39' block downstream tasks
+(normally r-propagate-shell-enrollment-session-from-core-bip39-failed failed-core-bip39 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-bip39-permanently-failed permanently-failed-core-bip39 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-bip39-stale-v1 stale-v1-core-bip39 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-core-bip39-timeout-v1 timeout-v1-core-bip39 upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-mnemonic-store-from-core-bip39-failed failed-core-bip39 upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-core-bip39-permanently-failed permanently-failed-core-bip39 upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-core-bip39-stale-v1 stale-v1-core-bip39 upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-core-bip39-timeout-v1 timeout-v1-core-bip39 upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-tests-crypto-core-from-core-bip39-failed failed-core-bip39 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-bip39-permanently-failed permanently-failed-core-bip39 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-bip39-stale-v1 stale-v1-core-bip39 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-bip39-timeout-v1 timeout-v1-core-bip39 upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-fuzzing-from-core-bip39-failed failed-core-bip39 upstream-blocked-tests-fuzzing)
+(normally r-propagate-tests-fuzzing-from-core-bip39-permanently-failed permanently-failed-core-bip39 upstream-blocked-tests-fuzzing)
+(normally r-propagate-tests-fuzzing-from-core-bip39-stale-v1 stale-v1-core-bip39 upstream-blocked-tests-fuzzing)
+(normally r-propagate-tests-fuzzing-from-core-bip39-timeout-v1 timeout-v1-core-bip39 upstream-blocked-tests-fuzzing)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:45:00Z"
+  (given (during (leased-v1-core-bip39) (moment "2026-04-25T01:45:00Z") (moment "2026-04-25T02:15:00Z")))
+  (given lease-renewal-v1-core-bip39-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T01:47:05Z"
+  (given completed-core-bip39))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T01:47:09Z"
+  (given completed-core-bip39)
+  (given eval-result-v1-core-bip39-by-claude)
+  (given eval-confidence-v1-core-bip39-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T01:47:15Z"
+  (given delegated-v1-server-secret-to-agent:claude)
+  (given (during (leased-v1-server-secret) (moment "2026-04-25T01:47:15Z") (moment "2026-04-25T02:17:15Z")))
+  (given claim-v1-server-secret-by-claude)
+  (normally r-cl-state-v1-server-secret-by-claude claim-v1-server-secret-by-claude state-claimed-v1-server-secret-by-claude)
+  (normally r-cl-chain-v1-server-secret-by-claude state-claimed-v1-server-secret-by-claude claimed-server-secret)
+)
+
+;; Propagation rules: failures in 'server-secret' block downstream tasks
+(normally r-propagate-shell-audit-log-from-server-secret-failed failed-server-secret upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-audit-log-from-server-secret-permanently-failed permanently-failed-server-secret upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-audit-log-from-server-secret-stale-v1 stale-v1-server-secret upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-audit-log-from-server-secret-timeout-v1 timeout-v1-server-secret upstream-blocked-shell-audit-log)
+(normally r-propagate-shell-mnemonic-store-from-server-secret-failed failed-server-secret upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-server-secret-permanently-failed permanently-failed-server-secret upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-server-secret-stale-v1 stale-v1-server-secret upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-shell-mnemonic-store-from-server-secret-timeout-v1 timeout-v1-server-secret upstream-blocked-shell-mnemonic-store)
+(normally r-propagate-tests-server-secret-router-keypair-from-server-secret-failed failed-server-secret upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-tests-server-secret-router-keypair-from-server-secret-permanently-failed permanently-failed-server-secret upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-tests-server-secret-router-keypair-from-server-secret-stale-v1 stale-v1-server-secret upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-tests-server-secret-router-keypair-from-server-secret-timeout-v1 timeout-v1-server-secret upstream-blocked-tests-server-secret-router-keypair)
+
+(claims agent:claude
+  :at "2026-04-25T02:00:43Z"
+  (given completed-server-secret))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T02:00:47Z"
+  (given completed-server-secret)
+  (given eval-result-v1-server-secret-by-claude)
+  (given eval-confidence-v1-server-secret-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T02:00:52Z"
+  (given delegated-v1-core-challenge-msg-to-agent:claude)
+  (given (during (leased-v1-core-challenge-msg) (moment "2026-04-25T02:00:52Z") (moment "2026-04-25T02:30:52Z")))
+  (given claim-v1-core-challenge-msg-by-claude)
+  (normally r-cl-state-v1-core-challenge-msg-by-claude claim-v1-core-challenge-msg-by-claude state-claimed-v1-core-challenge-msg-by-claude)
+  (normally r-cl-chain-v1-core-challenge-msg-by-claude state-claimed-v1-core-challenge-msg-by-claude claimed-core-challenge-msg)
+)
+
+;; Propagation rules: failures in 'core-challenge-msg' block downstream tasks
+(normally r-propagate-http-endpoints-from-core-challenge-msg-failed failed-core-challenge-msg upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-core-challenge-msg-permanently-failed permanently-failed-core-challenge-msg upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-core-challenge-msg-stale-v1 stale-v1-core-challenge-msg upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-core-challenge-msg-timeout-v1 timeout-v1-core-challenge-msg upstream-blocked-http-endpoints)
+(normally r-propagate-tests-crypto-core-from-core-challenge-msg-failed failed-core-challenge-msg upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-challenge-msg-permanently-failed permanently-failed-core-challenge-msg upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-challenge-msg-stale-v1 stale-v1-core-challenge-msg upstream-blocked-tests-crypto-core)
+(normally r-propagate-tests-crypto-core-from-core-challenge-msg-timeout-v1 timeout-v1-core-challenge-msg upstream-blocked-tests-crypto-core)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T02:15:55Z"
+  (given (during (leased-v1-core-challenge-msg) (moment "2026-04-25T02:15:55Z") (moment "2026-04-25T02:45:55Z")))
+  (given lease-renewal-v1-core-challenge-msg-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T02:16:36Z"
+  (given completed-core-challenge-msg))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T02:16:40Z"
+  (given completed-core-challenge-msg)
+  (given eval-result-v1-core-challenge-msg-by-claude)
+  (given eval-confidence-v1-core-challenge-msg-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T02:16:45Z"
+  (given delegated-v1-shell-audit-log-to-agent:claude)
+  (given (during (leased-v1-shell-audit-log) (moment "2026-04-25T02:16:45Z") (moment "2026-04-25T02:46:45Z")))
+  (given claim-v1-shell-audit-log-by-claude)
+  (normally r-cl-state-v1-shell-audit-log-by-claude claim-v1-shell-audit-log-by-claude state-claimed-v1-shell-audit-log-by-claude)
+  (normally r-cl-chain-v1-shell-audit-log-by-claude state-claimed-v1-shell-audit-log-by-claude claimed-shell-audit-log)
+)
+
+;; Propagation rules: failures in 'shell-audit-log' block downstream tasks
+(normally r-propagate-bootstrap-admin-from-shell-audit-log-failed failed-shell-audit-log upstream-blocked-bootstrap-admin)
+(normally r-propagate-bootstrap-admin-from-shell-audit-log-permanently-failed permanently-failed-shell-audit-log upstream-blocked-bootstrap-admin)
+(normally r-propagate-bootstrap-admin-from-shell-audit-log-stale-v1 stale-v1-shell-audit-log upstream-blocked-bootstrap-admin)
+(normally r-propagate-bootstrap-admin-from-shell-audit-log-timeout-v1 timeout-v1-shell-audit-log upstream-blocked-bootstrap-admin)
+(normally r-propagate-observability-from-shell-audit-log-failed failed-shell-audit-log upstream-blocked-observability)
+(normally r-propagate-observability-from-shell-audit-log-permanently-failed permanently-failed-shell-audit-log upstream-blocked-observability)
+(normally r-propagate-observability-from-shell-audit-log-stale-v1 stale-v1-shell-audit-log upstream-blocked-observability)
+(normally r-propagate-observability-from-shell-audit-log-timeout-v1 timeout-v1-shell-audit-log upstream-blocked-observability)
+(normally r-propagate-shell-enrollment-session-from-shell-audit-log-failed failed-shell-audit-log upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-audit-log-permanently-failed permanently-failed-shell-audit-log upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-audit-log-stale-v1 stale-v1-shell-audit-log upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-audit-log-timeout-v1 timeout-v1-shell-audit-log upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-audit-log-from-shell-audit-log-failed failed-shell-audit-log upstream-blocked-tests-audit-log)
+(normally r-propagate-tests-audit-log-from-shell-audit-log-permanently-failed permanently-failed-shell-audit-log upstream-blocked-tests-audit-log)
+(normally r-propagate-tests-audit-log-from-shell-audit-log-stale-v1 stale-v1-shell-audit-log upstream-blocked-tests-audit-log)
+(normally r-propagate-tests-audit-log-from-shell-audit-log-timeout-v1 timeout-v1-shell-audit-log upstream-blocked-tests-audit-log)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T02:31:49Z"
+  (given (during (leased-v1-shell-audit-log) (moment "2026-04-25T02:31:49Z") (moment "2026-04-25T03:01:49Z")))
+  (given lease-renewal-v1-shell-audit-log-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T02:37:35Z"
+  (given completed-shell-audit-log))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T02:37:39Z"
+  (given completed-shell-audit-log)
+  (given eval-result-v1-shell-audit-log-by-claude)
+  (given eval-confidence-v1-shell-audit-log-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T02:37:45Z"
+  (given delegated-v1-bootstrap-admin-to-agent:claude)
+  (given (during (leased-v1-bootstrap-admin) (moment "2026-04-25T02:37:45Z") (moment "2026-04-25T03:07:45Z")))
+  (given claim-v1-bootstrap-admin-by-claude)
+  (normally r-cl-state-v1-bootstrap-admin-by-claude claim-v1-bootstrap-admin-by-claude state-claimed-v1-bootstrap-admin-by-claude)
+  (normally r-cl-chain-v1-bootstrap-admin-by-claude state-claimed-v1-bootstrap-admin-by-claude claimed-bootstrap-admin)
+)
+
+;; Propagation rules: failures in 'bootstrap-admin' block downstream tasks
+(normally r-propagate-admin-apis-from-bootstrap-admin-failed failed-bootstrap-admin upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-bootstrap-admin-permanently-failed permanently-failed-bootstrap-admin upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-bootstrap-admin-stale-v1 stale-v1-bootstrap-admin upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-bootstrap-admin-timeout-v1 timeout-v1-bootstrap-admin upstream-blocked-admin-apis)
+(normally r-propagate-tests-integration-e2e-from-bootstrap-admin-failed failed-bootstrap-admin upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-integration-e2e-from-bootstrap-admin-permanently-failed permanently-failed-bootstrap-admin upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-integration-e2e-from-bootstrap-admin-stale-v1 stale-v1-bootstrap-admin upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-integration-e2e-from-bootstrap-admin-timeout-v1 timeout-v1-bootstrap-admin upstream-blocked-tests-integration-e2e)
+(normally r-propagate-tests-rotation-rate-admin-from-bootstrap-admin-failed failed-bootstrap-admin upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-bootstrap-admin-permanently-failed permanently-failed-bootstrap-admin upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-bootstrap-admin-stale-v1 stale-v1-bootstrap-admin upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-bootstrap-admin-timeout-v1 timeout-v1-bootstrap-admin upstream-blocked-tests-rotation-rate-admin)
+
+(claims agent:claude
+  :at "2026-04-25T02:52:00Z"
+  (given completed-bootstrap-admin))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T02:52:04Z"
+  (given completed-bootstrap-admin)
+  (given eval-result-v1-bootstrap-admin-by-claude)
+  (given eval-confidence-v1-bootstrap-admin-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T02:52:10Z"
+  (given delegated-v1-tests-audit-log-to-agent:claude)
+  (given (during (leased-v1-tests-audit-log) (moment "2026-04-25T02:52:10Z") (moment "2026-04-25T03:22:10Z")))
+  (given claim-v1-tests-audit-log-by-claude)
+  (normally r-cl-state-v1-tests-audit-log-by-claude claim-v1-tests-audit-log-by-claude state-claimed-v1-tests-audit-log-by-claude)
+  (normally r-cl-chain-v1-tests-audit-log-by-claude state-claimed-v1-tests-audit-log-by-claude claimed-tests-audit-log)
+)
+
+;; Propagation rules: failures in 'tests-audit-log' block downstream tasks
+(normally r-propagate-phase3-quality-gate-from-tests-audit-log-failed failed-tests-audit-log upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-audit-log-permanently-failed permanently-failed-tests-audit-log upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-audit-log-stale-v1 stale-v1-tests-audit-log upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-audit-log-timeout-v1 timeout-v1-tests-audit-log upstream-blocked-phase3-quality-gate)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T03:09:46Z"
+  (given (during (leased-v1-tests-audit-log) (moment "2026-04-25T03:09:46Z") (moment "2026-04-25T03:39:46Z")))
+  (given lease-renewal-v1-tests-audit-log-by-claude-r1)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T03:24:47Z"
+  (given (during (leased-v1-tests-audit-log) (moment "2026-04-25T03:24:47Z") (moment "2026-04-25T03:54:47Z")))
+  (given lease-renewal-v1-tests-audit-log-by-claude-r2)
+)
+
+(claims agent:claude
+  :at "2026-04-25T03:24:55Z"
+  (given completed-tests-audit-log))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T03:24:59Z"
+  (given completed-tests-audit-log)
+  (given eval-result-v1-tests-audit-log-by-claude)
+  (given eval-confidence-v1-tests-audit-log-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T03:25:04Z"
+  (given delegated-v1-shell-mnemonic-store-to-agent:claude)
+  (given (during (leased-v1-shell-mnemonic-store) (moment "2026-04-25T03:25:04Z") (moment "2026-04-25T03:55:04Z")))
+  (given claim-v1-shell-mnemonic-store-by-claude)
+  (normally r-cl-state-v1-shell-mnemonic-store-by-claude claim-v1-shell-mnemonic-store-by-claude state-claimed-v1-shell-mnemonic-store-by-claude)
+  (normally r-cl-chain-v1-shell-mnemonic-store-by-claude state-claimed-v1-shell-mnemonic-store-by-claude claimed-shell-mnemonic-store)
+)
+
+;; Propagation rules: failures in 'shell-mnemonic-store' block downstream tasks
+(normally r-propagate-admin-apis-from-shell-mnemonic-store-failed failed-shell-mnemonic-store upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-shell-mnemonic-store-permanently-failed permanently-failed-shell-mnemonic-store upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-shell-mnemonic-store-stale-v1 stale-v1-shell-mnemonic-store upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-shell-mnemonic-store-timeout-v1 timeout-v1-shell-mnemonic-store upstream-blocked-admin-apis)
+(normally r-propagate-shell-enrollment-session-from-shell-mnemonic-store-failed failed-shell-mnemonic-store upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-mnemonic-store-permanently-failed permanently-failed-shell-mnemonic-store upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-mnemonic-store-stale-v1 stale-v1-shell-mnemonic-store upstream-blocked-shell-enrollment-session)
+(normally r-propagate-shell-enrollment-session-from-shell-mnemonic-store-timeout-v1 timeout-v1-shell-mnemonic-store upstream-blocked-shell-enrollment-session)
+(normally r-propagate-tests-enrollment-path-from-shell-mnemonic-store-failed failed-shell-mnemonic-store upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-mnemonic-store-permanently-failed permanently-failed-shell-mnemonic-store upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-mnemonic-store-stale-v1 stale-v1-shell-mnemonic-store upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-mnemonic-store-timeout-v1 timeout-v1-shell-mnemonic-store upstream-blocked-tests-enrollment-path)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T03:40:07Z"
+  (given (during (leased-v1-shell-mnemonic-store) (moment "2026-04-25T03:40:07Z") (moment "2026-04-25T04:10:07Z")))
+  (given lease-renewal-v1-shell-mnemonic-store-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T03:41:34Z"
+  (given completed-shell-mnemonic-store))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T03:41:38Z"
+  (given completed-shell-mnemonic-store)
+  (given eval-result-v1-shell-mnemonic-store-by-claude)
+  (given eval-confidence-v1-shell-mnemonic-store-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T03:41:43Z"
+  (given delegated-v1-router-keypair-to-agent:claude)
+  (given (during (leased-v1-router-keypair) (moment "2026-04-25T03:41:43Z") (moment "2026-04-25T04:11:43Z")))
+  (given claim-v1-router-keypair-by-claude)
+  (normally r-cl-state-v1-router-keypair-by-claude claim-v1-router-keypair-by-claude state-claimed-v1-router-keypair-by-claude)
+  (normally r-cl-chain-v1-router-keypair-by-claude state-claimed-v1-router-keypair-by-claude claimed-router-keypair)
+)
+
+;; Propagation rules: failures in 'router-keypair' block downstream tasks
+(normally r-propagate-shell-session-token-from-router-keypair-failed failed-router-keypair upstream-blocked-shell-session-token)
+(normally r-propagate-shell-session-token-from-router-keypair-permanently-failed permanently-failed-router-keypair upstream-blocked-shell-session-token)
+(normally r-propagate-shell-session-token-from-router-keypair-stale-v1 stale-v1-router-keypair upstream-blocked-shell-session-token)
+(normally r-propagate-shell-session-token-from-router-keypair-timeout-v1 timeout-v1-router-keypair upstream-blocked-shell-session-token)
+(normally r-propagate-tests-server-secret-router-keypair-from-router-keypair-failed failed-router-keypair upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-tests-server-secret-router-keypair-from-router-keypair-permanently-failed permanently-failed-router-keypair upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-tests-server-secret-router-keypair-from-router-keypair-stale-v1 stale-v1-router-keypair upstream-blocked-tests-server-secret-router-keypair)
+(normally r-propagate-tests-server-secret-router-keypair-from-router-keypair-timeout-v1 timeout-v1-router-keypair upstream-blocked-tests-server-secret-router-keypair)
+
+(claims agent:claude
+  :at "2026-04-25T03:53:55Z"
+  (given completed-router-keypair))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T03:53:59Z"
+  (given completed-router-keypair)
+  (given eval-result-v1-router-keypair-by-claude)
+  (given eval-confidence-v1-router-keypair-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T03:54:04Z"
+  (given delegated-v1-shell-session-token-to-agent:claude)
+  (given (during (leased-v1-shell-session-token) (moment "2026-04-25T03:54:04Z") (moment "2026-04-25T04:24:04Z")))
+  (given claim-v1-shell-session-token-by-claude)
+  (normally r-cl-state-v1-shell-session-token-by-claude claim-v1-shell-session-token-by-claude state-claimed-v1-shell-session-token-by-claude)
+  (normally r-cl-chain-v1-shell-session-token-by-claude state-claimed-v1-shell-session-token-by-claude claimed-shell-session-token)
+)
+
+;; Propagation rules: failures in 'shell-session-token' block downstream tasks
+(normally r-propagate-capability-enforcement-from-shell-session-token-failed failed-shell-session-token upstream-blocked-capability-enforcement)
+(normally r-propagate-capability-enforcement-from-shell-session-token-permanently-failed permanently-failed-shell-session-token upstream-blocked-capability-enforcement)
+(normally r-propagate-capability-enforcement-from-shell-session-token-stale-v1 stale-v1-shell-session-token upstream-blocked-capability-enforcement)
+(normally r-propagate-capability-enforcement-from-shell-session-token-timeout-v1 timeout-v1-shell-session-token upstream-blocked-capability-enforcement)
+(normally r-propagate-http-endpoints-from-shell-session-token-failed failed-shell-session-token upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-session-token-permanently-failed permanently-failed-shell-session-token upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-session-token-stale-v1 stale-v1-shell-session-token upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-session-token-timeout-v1 timeout-v1-shell-session-token upstream-blocked-http-endpoints)
+(normally r-propagate-tests-auth-path-from-shell-session-token-failed failed-shell-session-token upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-auth-path-from-shell-session-token-permanently-failed permanently-failed-shell-session-token upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-auth-path-from-shell-session-token-stale-v1 stale-v1-shell-session-token upstream-blocked-tests-auth-path)
+(normally r-propagate-tests-auth-path-from-shell-session-token-timeout-v1 timeout-v1-shell-session-token upstream-blocked-tests-auth-path)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T04:09:07Z"
+  (given (during (leased-v1-shell-session-token) (moment "2026-04-25T04:09:07Z") (moment "2026-04-25T04:39:07Z")))
+  (given lease-renewal-v1-shell-session-token-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T04:09:39Z"
+  (given completed-shell-session-token))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T04:09:42Z"
+  (given completed-shell-session-token)
+  (given eval-result-v1-shell-session-token-by-claude)
+  (given eval-confidence-v1-shell-session-token-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T04:09:48Z"
+  (given delegated-v1-capability-enforcement-to-agent:claude)
+  (given (during (leased-v1-capability-enforcement) (moment "2026-04-25T04:09:48Z") (moment "2026-04-25T04:39:48Z")))
+  (given claim-v1-capability-enforcement-by-claude)
+  (normally r-cl-state-v1-capability-enforcement-by-claude claim-v1-capability-enforcement-by-claude state-claimed-v1-capability-enforcement-by-claude)
+  (normally r-cl-chain-v1-capability-enforcement-by-claude state-claimed-v1-capability-enforcement-by-claude claimed-capability-enforcement)
+)
+
+;; Propagation rules: failures in 'capability-enforcement' block downstream tasks
+(normally r-propagate-admin-apis-from-capability-enforcement-failed failed-capability-enforcement upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-capability-enforcement-permanently-failed permanently-failed-capability-enforcement upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-capability-enforcement-stale-v1 stale-v1-capability-enforcement upstream-blocked-admin-apis)
+(normally r-propagate-admin-apis-from-capability-enforcement-timeout-v1 timeout-v1-capability-enforcement upstream-blocked-admin-apis)
+(normally r-propagate-tests-rotation-rate-admin-from-capability-enforcement-failed failed-capability-enforcement upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-capability-enforcement-permanently-failed permanently-failed-capability-enforcement upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-capability-enforcement-stale-v1 stale-v1-capability-enforcement upstream-blocked-tests-rotation-rate-admin)
+(normally r-propagate-tests-rotation-rate-admin-from-capability-enforcement-timeout-v1 timeout-v1-capability-enforcement upstream-blocked-tests-rotation-rate-admin)
+
+(claims agent:claude
+  :at "2026-04-25T04:20:05Z"
+  (given completed-capability-enforcement))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T04:20:09Z"
+  (given completed-capability-enforcement)
+  (given eval-result-v1-capability-enforcement-by-claude)
+  (given eval-confidence-v1-capability-enforcement-1.00)
+)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T04:20:14Z"
+  (given delegated-v1-tests-server-secret-router-keypair-to-agent:claude)
+  (given (during (leased-v1-tests-server-secret-router-keypair) (moment "2026-04-25T04:20:14Z") (moment "2026-04-25T04:50:14Z")))
+  (given claim-v1-tests-server-secret-router-keypair-by-claude)
+  (normally r-cl-state-v1-tests-server-secret-router-keypair-by-claude claim-v1-tests-server-secret-router-keypair-by-claude state-claimed-v1-tests-server-secret-router-keypair-by-claude)
+  (normally r-cl-chain-v1-tests-server-secret-router-keypair-by-claude state-claimed-v1-tests-server-secret-router-keypair-by-claude claimed-tests-server-secret-router-keypair)
+)
+
+;; Propagation rules: failures in 'tests-server-secret-router-keypair' block downstream tasks
+(normally r-propagate-phase3-quality-gate-from-tests-server-secret-router-keypair-failed failed-tests-server-secret-router-keypair upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-server-secret-router-keypair-permanently-failed permanently-failed-tests-server-secret-router-keypair upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-server-secret-router-keypair-stale-v1 stale-v1-tests-server-secret-router-keypair upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-server-secret-router-keypair-timeout-v1 timeout-v1-tests-server-secret-router-keypair upstream-blocked-phase3-quality-gate)
+
+(claims supervisor:ed25519:zhT3QZyz
+  :at "2026-04-25T04:35:17Z"
+  (given (during (leased-v1-tests-server-secret-router-keypair) (moment "2026-04-25T04:35:17Z") (moment "2026-04-25T05:05:17Z")))
+  (given lease-renewal-v1-tests-server-secret-router-keypair-by-claude-r1)
+)
+
+(claims agent:claude
+  :at "2026-04-25T04:40:39Z"
+  (given completed-tests-server-secret-router-keypair))
+
+(claims evaluator:ed25519:iIOEFYgN
+  :at "2026-04-25T04:40:43Z"
+  (given completed-tests-server-secret-router-keypair)
+  (given eval-result-v1-tests-server-secret-router-keypair-by-claude)
+  (given eval-confidence-v1-tests-server-secret-router-keypair-1.00)
+)
+
+(claims agent:claude
+  :at "2026-04-25T09:59:47Z"
+  (given completed-core-spake2))
+
+(claims agent:claude
+  :at "2026-04-25T10:00:30Z"
+  (given (not failed-core-spake2)))
+
+(claims agent:claude
+  :at "2026-04-25T10:05:55Z"
+  (given claim-v1-tests-crypto-core)
+  (normally r-cl-state-v1-tests-crypto-core claim-v1-tests-crypto-core state-claimed-v1-tests-crypto-core)
+  (normally r-cl-chain-v1-tests-crypto-core state-claimed-v1-tests-crypto-core claimed-tests-crypto-core)
+)
+
+;; Propagation rules: failures in 'tests-crypto-core' block downstream tasks
+(normally r-propagate-phase3-quality-gate-from-tests-crypto-core-failed failed-tests-crypto-core upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-crypto-core-permanently-failed permanently-failed-tests-crypto-core upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-crypto-core-stale-v1 stale-v1-tests-crypto-core upstream-blocked-phase3-quality-gate)
+(normally r-propagate-phase3-quality-gate-from-tests-crypto-core-timeout-v1 timeout-v1-tests-crypto-core upstream-blocked-phase3-quality-gate)
+
+(claims agent:claude
+  :at "2026-04-25T10:11:02Z"
+  (given completed-tests-crypto-core))
+
+(claims agent:claude
+  :at "2026-04-25T10:14:36Z"
+  (given claim-v1-shell-enrollment-session)
+  (normally r-cl-state-v1-shell-enrollment-session claim-v1-shell-enrollment-session state-claimed-v1-shell-enrollment-session)
+  (normally r-cl-chain-v1-shell-enrollment-session state-claimed-v1-shell-enrollment-session claimed-shell-enrollment-session)
+)
+
+;; Propagation rules: failures in 'shell-enrollment-session' block downstream tasks
+(normally r-propagate-http-endpoints-from-shell-enrollment-session-failed failed-shell-enrollment-session upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-enrollment-session-permanently-failed permanently-failed-shell-enrollment-session upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-enrollment-session-stale-v1 stale-v1-shell-enrollment-session upstream-blocked-http-endpoints)
+(normally r-propagate-http-endpoints-from-shell-enrollment-session-timeout-v1 timeout-v1-shell-enrollment-session upstream-blocked-http-endpoints)
+(normally r-propagate-tests-enrollment-path-from-shell-enrollment-session-failed failed-shell-enrollment-session upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-enrollment-session-permanently-failed permanently-failed-shell-enrollment-session upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-enrollment-session-stale-v1 stale-v1-shell-enrollment-session upstream-blocked-tests-enrollment-path)
+(normally r-propagate-tests-enrollment-path-from-shell-enrollment-session-timeout-v1 timeout-v1-shell-enrollment-session upstream-blocked-tests-enrollment-path)
+
+(claims agent:claude
+  :at "2026-04-25T10:22:13Z"
+  (given completed-shell-enrollment-session))
+
+(claims agent:claude
+  :at "2026-04-25T10:28:58Z"
+  (given completed-http-endpoints))
+
+(claims agent:claude
+  :at "2026-04-25T10:29:02Z"
+  (given completed-tests-enrollment-path))
+
+(claims agent:claude
+  :at "2026-04-25T10:30:36Z"
+  (given completed-admin-apis))
+
+(claims agent:claude
+  :at "2026-04-25T10:39:05Z"
+  (given completed-observability))
+
+(claims agent:claude
+  :at "2026-04-25T10:39:05Z"
+  (given completed-tests-auth-path))
+
+(claims agent:claude
+  :at "2026-04-25T10:39:05Z"
+  (given completed-tests-fuzzing))
+
+(claims agent:claude
+  :at "2026-04-25T10:39:05Z"
+  (given completed-tests-rotation-rate-admin))
+
+(claims agent:claude
+  :at "2026-04-25T10:39:06Z"
+  (given completed-tests-integration-e2e))
+
+(claims agent:claude
+  :at "2026-04-25T10:39:06Z"
+  (given completed-tests-nfr-performance))
