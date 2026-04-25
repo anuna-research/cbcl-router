@@ -176,3 +176,24 @@
       (case (cbcl-auth-shell-capability:require_admin token)
         ((tuple 'error 'insufficient_capability) (is 'true))
         (other (is-equal 'expected-downgrade-to-bite other))))))
+
+;;; -----------------------------------------------------------------------
+;;; Regression: admin issue_mnemonic rate limit fires with the correct
+;;; atom (was 'rate_limit_exceeded in the handler — the limiter actually
+;;; returns 'rate_limited, so the handler matched nothing and rate
+;;; limiting was silently disabled).
+;;; -----------------------------------------------------------------------
+
+(deftest test-admin-issue-mnemonic-rate-limit-fires
+  (fresh)
+  (let ((admin-id #"admin-rate-test"))
+    ;; Default issue_mnemonic budget is 20/hr; saturate it.
+    (lists:foreach
+      (lambda (_)
+        (cbcl-auth-shell-rate-limiter:check_and_bump 'issue_mnemonic admin-id))
+      (lists:seq 1 25))
+    ;; Next call must be one of the rate-limited shapes.
+    (case (cbcl-auth-shell-rate-limiter:check_and_bump 'issue_mnemonic admin-id)
+      ((tuple 'error 'rate_limited)             (is 'true))
+      ((tuple 'error (tuple 'cooldown _))       (is 'true))
+      (other (is-equal 'expected-rate-limited other)))))

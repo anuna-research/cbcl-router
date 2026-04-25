@@ -70,11 +70,18 @@
 
 (defun do-issue-mnemonic (req admin-id agent-id ttl rotation)
   ;; Per-admin rate limit (NFR-005 / spec issue_mnemonic gate).
+  ;; Must early-return on a hit; the rate-limiter exposes both
+  ;; {error, rate_limited} and {error, {cooldown, _}}.
   (case (catch (cbcl-auth-shell-rate-limiter:check_and_bump
                  'issue_mnemonic admin-id))
-    (`#('error 'rate_limit_exceeded)
+    (`#(error rate_limited)
       (reply-json req 429 (map 'error #"RATE_LIMITED")))
-    (_ 'ok))
+    (`#(error #(cooldown ,_))
+      (reply-json req 429 (map 'error #"RATE_LIMITED" 'reason #"cooldown")))
+    (_
+      (do-issue-mnemonic-after-rate-check req admin-id agent-id ttl rotation))))
+
+(defun do-issue-mnemonic-after-rate-check (req admin-id agent-id ttl rotation)
   (let ((opts (map 'rotation rotation 'issuer_admin_id admin-id)))
     (case (cbcl-auth-shell-mnemonic-store:issue agent-id ttl opts)
       ((tuple 'ok phrase)
