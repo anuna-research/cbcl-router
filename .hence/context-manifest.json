@@ -1,12 +1,12 @@
 {
-  "task_id": "tests-audit-log",
+  "task_id": "shell-mnemonic-store",
   "token_budget": 8000,
-  "tokens_used": 644,
+  "tokens_used": 7800,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement TEST-044..046 — audit log chain HMAC integrity,\n     completeness (every state-changing op has an entry), crash durability.\n     Crash test uses SIGKILL on the router mid-append and verifies no\n     torn-write entry exists after restart.",
-      "token_cost": 62,
+      "content": "Implement cbcl-auth-shell-mnemonic-store (CON-002; REQ-002..004,\n     REQ-011). Mnesia table keyed by mnemonic_hmac with fields agent_id,\n     status (pending|consumed|revoked), issued_at, expires_at, issuer_admin_id.\n     issue/3 writes a new pending entry\n     change)\n     pending → consumed (using mnesia:transaction with read + conditional\n     write) — only the winner sees {ok, consumed}, losers see\n     mnemonic_consumed. revoke/1 transitions all pending entries for an\n     agent to 'revoked'. Every mutation writes an audit log entry BEFORE\n     returning. TTL enforcement: expired entries are rejected by precheck\n     and consume\n     transaction is the authoritative expiry check.",
+      "token_cost": 174,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T02:52:10Z"
+  "constructed_at": "2026-04-25T03:25:04Z"
 }
