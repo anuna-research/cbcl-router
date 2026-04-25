@@ -174,26 +174,33 @@
        (tuple 'error reason)))))
 
 (defun do-revoke (agent-id)
-  (let ((result
-          (mnesia:transaction
-            (lambda ()
-              (case (mnesia:read 'cbcl_agent_registry agent-id)
-                ((list (tuple 'cbcl_agent_registry _ pk ea _ caps eb))
-                 (mnesia:write
-                   (tuple 'cbcl_agent_registry agent-id pk ea 'revoked caps eb))
-                 'ok)
-                ('()
-                 (mnesia:abort 'not_found)))))))
-    (case result
-      ((tuple 'atomic 'ok)
-       ;; Invalidate cache immediately (NFR-008: within 1 second).
-       (ets:delete 'cbcl_agent_registry_cache agent-id)
-       (do-audit 'revoke (map 'agent_id agent-id))
-       'ok)
-      ((tuple 'aborted 'not_found)
-       (tuple 'error 'not_found))
-      ((tuple 'aborted reason)
-       (tuple 'error reason)))))
+  ;; The bootstrap-admin entry is managed exclusively via the env var +
+  ;; restart (ADR-008, REQ-013).  Runtime revocation is blocked to prevent
+  ;; accidental or malicious lock-out.
+  (if (=:= agent-id #"bootstrap-admin")
+    (progn
+      (do-audit 'bootstrap_admin_revoke_rejected (map 'agent_id agent-id))
+      (tuple 'error 'BOOTSTRAP_ADMIN_IRREVOCABLE))
+    (let ((result
+            (mnesia:transaction
+              (lambda ()
+                (case (mnesia:read 'cbcl_agent_registry agent-id)
+                  ((list (tuple 'cbcl_agent_registry _ pk ea _ caps eb))
+                   (mnesia:write
+                     (tuple 'cbcl_agent_registry agent-id pk ea 'revoked caps eb))
+                   'ok)
+                  ('()
+                   (mnesia:abort 'not_found)))))))
+      (case result
+        ((tuple 'atomic 'ok)
+         ;; Invalidate cache immediately (NFR-008: within 1 second).
+         (ets:delete 'cbcl_agent_registry_cache agent-id)
+         (do-audit 'revoke (map 'agent_id agent-id))
+         'ok)
+        ((tuple 'aborted 'not_found)
+         (tuple 'error 'not_found))
+        ((tuple 'aborted reason)
+         (tuple 'error reason))))))
 
 ;;; Best-effort audit: the audit-log module is called before returning from
 ;;; every mutation. Failures are swallowed so the registry remains usable
