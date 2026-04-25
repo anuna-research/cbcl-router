@@ -3,31 +3,27 @@
   "confidence": 1.0,
   "exit_code": 0,
   "diff_summary": {
-    "files_changed": 8,
-    "insertions": 159,
+    "files_changed": 4,
+    "insertions": 234,
     "deletions": 17,
     "file_list": [
       ".hence/context-manifest.json",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe",
-      "apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-mnemonic-hmac-tests.lfe",
-      "apps/cbcl_router/test/cbcl-crypto-subkeys-tests.lfe",
-      "rebar.config"
+      "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe",
+      "apps/cbcl_router/src/cbcl-router-sup.lfe",
+      "apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe"
     ],
     "dirty_files": 0
   },
   "learnings": [
     {
-      "key": "task-core-subkeys-macs-changes",
-      "content": "Modified 8 files (+159, -17): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe and 3 more",
+      "key": "task-shell-challenge-store-changes",
+      "content": "Modified 4 files (+234, -17): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe",
       "memory_type": "episodic",
       "confidence": 0.8
     }
   ],
-  "branch_name": "hence/core-subkeys-macs-v1",
-  "evaluated_at": "2026-04-25T00:06:49Z",
+  "branch_name": "hence/shell-challenge-store-v1",
+  "evaluated_at": "2026-04-25T00:34:33Z",
   "checks_passed": 0,
   "checks_failed": 0
 }

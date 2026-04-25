@@ -34,6 +34,14 @@
                  'type     'worker
                  'modules  (list 'cbcl-auth-shell-rate-limiter))
 
+            ;; Challenge store: ETS-backed single-use nonces (CON-005; REQ-008).
+            (map 'id       'cbcl-auth-shell-challenge-store
+                 'start    (tuple 'cbcl-auth-shell-challenge-store 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-challenge-store))
+
             ;; Connected-agent registry: ETS-backed, tracks capabilities.
             (map 'id       'cbcl-agent-registry
                  'start    (tuple 'cbcl-agent-registry 'start_link (list))

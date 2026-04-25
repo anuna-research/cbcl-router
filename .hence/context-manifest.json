@@ -1,12 +1,12 @@
 {
-  "task_id": "core-subkeys-macs",
+  "task_id": "shell-challenge-store",
   "token_budget": 8000,
-  "tokens_used": 1050,
+  "tokens_used": 1250,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement three related pure modules (REQ-012, REQ-014):\n     cbcl-crypto-subkeys — HKDF-SHA256 derivation of k_mnemonic and k_audit\n     from server_secret with domain-separated versioned info strings\n     cbcl-crypto-mnemonic-hmac — HMAC-SHA256(k_mnemonic, entropy) for\n     mnemonic identity in the pending-enrollment store\n     cbcl-crypto-audit-mac — HMAC-SHA256(k_audit, prev_entry_mac || entry_bytes)\n     for the audit chain. All three are pure — subkey rotation is driven\n     by the shell.",
-      "token_cost": 126,
+      "content": "Implement cbcl-auth-shell-challenge-store (CON-005; REQ-008). Storage\n     keyed by challenge_id (UUIDv4)\n     issue/1 generates UUIDv4 id and 32-byte CSPRNG nonce\n     consume/1 atomically deletes and returns the entry (single-use). ETS\n     or Mnesia dirty table — whichever meets the NFR-001 latency budget.\n     A sweeper purges expired challenges but consume enforces expiry\n     transactionally.",
+      "token_cost": 100,
       "priority": "PlanMeta"
     },
     {
@@ -32,8 +32,20 @@
       "content": "Modified 3 files (+157, -0): .github/workflows/ci.yml, rebar.config, scripts/check-boundary.escript",
       "token_cost": 24,
       "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-core-subkeys-macs-changes",
+      "content": "Modified 8 files (+159, -17): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe and 3 more",
+      "token_cost": 76,
+      "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-shell-challenge-store-changes",
+      "content": "Modified 4 files (+166, -8): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-challenge-store-tests.lfe",
+      "token_cost": 100,
+      "priority": "AgentMemory"
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-24T23:59:31Z"
+  "constructed_at": "2026-04-25T00:45:00Z"
 }
