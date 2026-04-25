@@ -1,12 +1,12 @@
 {
-  "task_id": "router-keypair",
+  "task_id": "shell-session-token",
   "token_budget": 8000,
-  "tokens_used": 672,
+  "tokens_used": 4210,
   "elements_selected": [
     {
       "source": "plan-meta/description",
-      "content": "Implement router Ed25519 keypair lifecycle (REQ-015, TEST-058, TEST-059).\n     Generate on first init via cbcl-crypto-ed25519:keygen/1 with entropy\n     from cbcl-auth-shell-entropy\n     store (file mode 0600 or configured backend) and the public half for\n     clients to fetch. Provide accessors for signing (JWT issuance) and\n     for publishing the public key.",
-      "token_cost": 90,
+      "content": "Implement cbcl-auth-shell-session-token (NFR-007, CON-006 POST /verify\n     response). Issues an EdDSA JWT (RFC 8037) signed by router_private_key\n     with claims sub=agent_id, exp=now+TTL, jti=UUIDv4, iat=now,\n     iss='cbcl-router'. TTL configurable (default 1 hour). Also implements\n     verify/1 (used by downstream handlers) and revoke_by_jti/1 +\n     revoke_all_for_agent/1 (REQ-010a). Revocation list kept in ETS with\n     TTL-pruning equal to max(token_TTL).",
+      "token_cost": 116,
       "priority": "PlanMeta"
     },
     {
@@ -71,5 +71,5 @@
     }
   ],
   "elements_excluded": [],
-  "constructed_at": "2026-04-25T03:41:43Z"
+  "constructed_at": "2026-04-25T03:54:04Z"
 }

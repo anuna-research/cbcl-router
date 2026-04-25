@@ -71,6 +71,15 @@
                  'type     'worker
                  'modules  (list 'cbcl-auth-shell-challenge-store))
 
+            ;; Session token: EdDSA JWT issuer/verifier with ETS revocation list
+            ;; (NFR-007, CON-006; REQ-010a). Depends on router-keypair for signing.
+            (map 'id       'cbcl-auth-shell-session-token
+                 'start    (tuple 'cbcl-auth-shell-session-token 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-auth-shell-session-token))
+
             ;; Auth-shell registry: Mnesia + ETS cache, stores public keys (CON-004; REQ-007).
             (map 'id       'cbcl-auth-shell-registry
                  'start    (tuple 'cbcl-auth-shell-registry 'start_link (list))
