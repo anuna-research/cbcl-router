@@ -22,3 +22,6 @@ apps/cbcl_router/priv/audit-log.bin
 apps/cbcl_router/c_src/*.o
 apps/cbcl_router/c_src/*.d
 apps/cbcl_router/priv/*.so
+
+# Stray test beams that compile to apps/.../test/ (not _build)
+apps/cbcl_router/test/*.beam
