@@ -93,13 +93,17 @@
 ;;; -----------------------------------------------------------------------
 
 (defun ensure-table ()
-  (case (mnesia:create_table 'cbcl_mnemonic_store
-          (list (tuple 'attributes
-                       '(mnemonic_hmac agent_id status
-                         issued_at expires_at issuer_admin_id))
-                (tuple 'ram_copies (list (node)))))
-    ((tuple 'atomic 'ok) 'ok)
-    ((tuple 'aborted (tuple 'already_exists _)) 'ok)))
+  ;; disc_copies so a router restart between issue_mnemonic and the
+  ;; agent's WebSocket enrollment doesn't drop pending phrases (server_secret
+  ;; is persisted across restarts so old HMACs remain verifiable).
+  ;;
+  ;; The rotation field lets consume/2 surface the rotation bit issued
+  ;; with the phrase, so the enrollment shell can pass rotation=true
+  ;; into registry:register/3 (otherwise key rotation via the public
+  ;; SPAKE2 path always fails with already_registered).
+  (cbcl-auth-shell-mnesia:ensure-disc-table
+    'cbcl_mnemonic_store
+    '(mnemonic_hmac agent_id status issued_at expires_at issuer_admin_id rotation)))
 
 ;;; -----------------------------------------------------------------------
 ;;; Internals: helpers
@@ -132,12 +136,13 @@
          (now             (cbcl-auth-shell-clock:now-unix))
          (expires-at      (+ now ttl))
          (issuer-admin-id (maps:get 'issuer_admin_id opts 'undefined))
+         (rotation        (maps:get 'rotation opts 'false))
          (result
            (mnesia:transaction
              (lambda ()
                (mnesia:write
                  (tuple 'cbcl_mnemonic_store
-                        hmac agent-id 'pending now expires-at issuer-admin-id))
+                        hmac agent-id 'pending now expires-at issuer-admin-id rotation))
                (tuple 'ok phrase)))))
     (case result
       ((tuple 'atomic (tuple 'ok p))
@@ -145,7 +150,8 @@
                  (map 'agent_id        agent-id
                       'issued_at       now
                       'expires_at      expires-at
-                      'issuer_admin_id issuer-admin-id))
+                      'issuer_admin_id issuer-admin-id
+                      'rotation        rotation))
        (tuple 'ok p))
       ((tuple 'aborted reason)
        (tuple 'error reason)))))
@@ -160,7 +166,7 @@
     (case (mnesia:dirty_read 'cbcl_mnemonic_store hmac)
       ('()
        (tuple 'error 'mnemonic_not_found))
-      ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status _ expires-at _))
+      ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status _ expires-at _ _))
        (cond
          ((not (=:= stored-agent-id agent-id))
           (tuple 'error 'mnemonic_not_found))
@@ -184,7 +190,7 @@
                (case (mnesia:read 'cbcl_mnemonic_store hmac)
                  ('()
                   (mnesia:abort 'mnemonic_not_found))
-                 ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status ia expires-at iai))
+                 ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status ia expires-at iai rotation))
                   (cond
                     ((not (=:= stored-agent-id agent-id))
                      (mnesia:abort 'mnemonic_not_found))
@@ -197,12 +203,12 @@
                     ('true
                      (mnesia:write
                        (tuple 'cbcl_mnemonic_store
-                              hmac stored-agent-id 'consumed ia expires-at iai))
-                     (tuple 'ok 'consumed)))))))))
+                              hmac stored-agent-id 'consumed ia expires-at iai rotation))
+                     (tuple 'ok rotation)))))))))
     (case result
-      ((tuple 'atomic (tuple 'ok 'consumed))
-       (do-audit 'mnemonic_consumed (map 'agent_id agent-id))
-       (tuple 'ok 'consumed))
+      ((tuple 'atomic (tuple 'ok rotation))
+       (do-audit 'mnemonic_consumed (map 'agent_id agent-id 'rotation rotation))
+       (tuple 'ok (map 'status 'consumed 'rotation rotation)))
       ((tuple 'aborted 'mnemonic_not_found)
        (tuple 'error 'mnemonic_not_found))
       ((tuple 'aborted 'mnemonic_consumed)
@@ -224,7 +230,7 @@
             (lambda ()
               (let ((pending
                       (mnesia:match_object
-                        (tuple 'cbcl_mnemonic_store '_ agent-id 'pending '_ '_ '_))))
+                        (tuple 'cbcl_mnemonic_store '_ agent-id 'pending '_ '_ '_ '_))))
                 (lists:foreach
                   (lambda (rec) (mnesia:write (setelement 4 rec 'revoked)))
                   pending)

@@ -110,12 +110,12 @@
 ;;; -----------------------------------------------------------------------
 
 (defun ensure-table ()
-  (case (mnesia:create_table 'cbcl_agent_registry
-          (list (tuple 'attributes
-                       '(agent_id public_key enrolled_at status capabilities enrolled_by))
-                (tuple 'ram_copies (list (node)))))
-    ((tuple 'atomic 'ok) 'ok)
-    ((tuple 'aborted (tuple 'already_exists _)) 'ok)))
+  ;; disc_copies so registered agents survive router restarts. Without
+  ;; this, every non-bootstrap agent disappears on restart and starts
+  ;; getting AGENT_NOT_REGISTERED at /auth/v1/verify until they re-enroll.
+  (cbcl-auth-shell-mnesia:ensure-disc-table
+    'cbcl_agent_registry
+    '(agent_id public_key enrolled_at status capabilities enrolled_by)))
 
 (defun populate-cache ()
   (lists:foreach

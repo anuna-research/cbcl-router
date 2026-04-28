@@ -66,7 +66,8 @@
               (list "abandon" "abandon" "abandon"))))
 
 ;;; -----------------------------------------------------------------------
-;;; TEST-056: consume returns {ok, consumed} for a pending entry
+;;; TEST-056: consume returns {ok, #{status => consumed, rotation => Bool}}
+;;; for a pending entry
 ;;; -----------------------------------------------------------------------
 
 (deftest test-056-consume-returns-consumed
@@ -74,8 +75,28 @@
   (let* ((agent-id #"agent-056")
          (issued   (cbcl-auth-shell-mnemonic-store:issue agent-id 300 (map)))
          (phrase   (element 2 issued)))
-    (is-equal (tuple 'ok 'consumed)
-              (cbcl-auth-shell-mnemonic-store:consume agent-id phrase))))
+    (case (cbcl-auth-shell-mnemonic-store:consume agent-id phrase)
+      ((tuple 'ok info)
+        (is-equal 'consumed (maps:get 'status   info))
+        (is-equal 'false    (maps:get 'rotation info)))
+      (other (is-equal 'expected-ok-info other)))))
+
+;;; -----------------------------------------------------------------------
+;;; TEST-056b: consume of a rotation-flagged phrase returns rotation=true
+;;; (regression for the registry rotation flow — without this, key rotation
+;;; via /enroll always fails with already_registered).
+;;; -----------------------------------------------------------------------
+
+(deftest test-056b-consume-surfaces-rotation-flag
+  (fresh)
+  (let* ((agent-id #"agent-056b")
+         (issued   (cbcl-auth-shell-mnemonic-store:issue agent-id 300
+                     (map 'rotation 'true)))
+         (phrase   (element 2 issued)))
+    (case (cbcl-auth-shell-mnemonic-store:consume agent-id phrase)
+      ((tuple 'ok info)
+        (is-equal 'true (maps:get 'rotation info)))
+      (other (is-equal 'expected-rotation-true other)))))
 
 ;;; -----------------------------------------------------------------------
 ;;; TEST-057: second consume of same phrase returns mnemonic_consumed
