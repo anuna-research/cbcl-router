@@ -56,7 +56,7 @@
   ;; but overwriting the references prevents accidental reuse.
   (case session
     ((tuple 'awaiting-agent-confirm _ _ _ _) 'ok)
-    ((tuple 'awaiting-payload _k _mac-b _agent-id _phrase) 'ok)
+    ((tuple 'awaiting-payload _k _mac-b _agent-id _phrase _rotation) 'ok)
     (_ 'ok)))
 
 (defun handle-frame (session frame)
@@ -65,8 +65,8 @@
       (handle-spake2-init deployment-id frame))
     ((tuple 'awaiting-agent-confirm spake-state agent-id phrase deployment-id)
       (handle-agent-confirm spake-state agent-id phrase deployment-id frame))
-    ((tuple 'awaiting-payload k _mac-b agent-id phrase)
-      (handle-enroll-payload k agent-id phrase frame))
+    ((tuple 'awaiting-payload k _mac-b agent-id phrase rotation)
+      (handle-enroll-payload k agent-id phrase rotation frame))
     (_ (tuple 'error 'PROTOCOL_VIOLATION 'unexpected_frame))))
 
 ;;; -------------------------------------------------------------------------
@@ -129,11 +129,16 @@
               (tuple 'error 'MNEMONIC_EXPIRED 'phrase_expired))
             ((tuple 'error other)
               (tuple 'error 'MNEMONIC_INVALID other))
-            ((tuple 'ok 'consumed)
-              (let ((k (extract-session-key s2)))
+            ((tuple 'ok consumed-info)
+              ;; Carry the rotation bit issued with the phrase into the
+              ;; awaiting-payload state so register-and-ack can pass it
+              ;; into registry:register/3 — without this, every re-enrol
+              ;; via the public SPAKE2 path fails with already_registered.
+              (let ((k        (extract-session-key s2))
+                    (rotation (maps:get 'rotation consumed-info 'false)))
                 (tuple 'ok
                   (map 'type 'router_confirm 'mac_b mac-b)
-                  (tuple 'awaiting-payload k mac-b agent-id phrase))))))))
+                  (tuple 'awaiting-payload k mac-b agent-id phrase rotation))))))))
     (_ (tuple 'error 'PROTOCOL_VIOLATION 'expected_agent_confirm))))
 
 ;;; The SPAKE2 step2 result for the responder is {ok, mac_b, s2} where s2
@@ -150,7 +155,7 @@
 ;;; register the agent's Ed25519 public key; encrypt and emit the ack.
 ;;; -------------------------------------------------------------------------
 
-(defun handle-enroll-payload (k agent-id _phrase frame)
+(defun handle-enroll-payload (k agent-id _phrase rotation frame)
   (case frame
     ((map 'type 'enroll_payload 'ciphertext ct)
       (case (cbcl-crypto-aead:decrypt k (payload-nonce) (payload-aad) ct)
@@ -162,10 +167,10 @@
             ((tuple 'error reason)
               (tuple 'error 'PAYLOAD_MALFORMED reason))
             ((tuple 'ok payload)
-              (process-decrypted-payload k agent-id payload))))))
+              (process-decrypted-payload k agent-id rotation payload))))))
     (_ (tuple 'error 'PROTOCOL_VIOLATION 'expected_enroll_payload))))
 
-(defun process-decrypted-payload (k agent-id payload)
+(defun process-decrypted-payload (k agent-id rotation payload)
   (let* ((claimed-id (maps:get 'agent_id payload))
          (pubkey     (maps:get 'ed25519_public_key payload))
          (ts         (maps:get 'timestamp payload))
@@ -183,11 +188,13 @@
               (audit 'enrollment_pop_invalid agent-id pubkey)
               (tuple 'error 'POP_INVALID 'proof_of_possession_failed))
             ('true
-              (register-and-ack k agent-id pubkey))))))))
+              (register-and-ack k agent-id pubkey rotation))))))))
 
-(defun register-and-ack (k agent-id pubkey)
+(defun register-and-ack (k agent-id pubkey rotation)
   (let* ((now      (cbcl-auth-shell-clock:now-unix))
-         (metadata (map 'enrolled_at now)))
+         ;; Carry the rotation bit through to the registry so re-enrol
+         ;; of an existing agent_id is accepted (REQ-011).
+         (metadata (map 'enrolled_at now 'rotation rotation)))
     (case (cbcl-auth-shell-registry:register agent-id pubkey metadata)
       ((tuple 'error reason)
         (tuple 'error 'REGISTRATION_FAILED reason))
