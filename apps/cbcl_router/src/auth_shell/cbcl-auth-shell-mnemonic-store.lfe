@@ -19,6 +19,7 @@
     (validate 2)
     (consume 2)
     (revoke 1)
+    (revoke-rate-limited 1)
     (flush 0)
     (init 1)
     (handle_call 3)
@@ -54,6 +55,15 @@
   (gen_server:call 'cbcl-auth-shell-mnemonic-store
                    (tuple 'revoke agent-id)))
 
+;;; revoke-rate-limited/1 — call from the WS handler when an agent's
+;;; enroll_fail budget is exhausted. Marks every pending phrase for the
+;;; agent as 'rate_limit_revoked' so it can no longer be redeemed; the
+;;; 15-minute reissue cooldown is enforced separately by the
+;;; rate-limiter scope-config (cooldown_ms = 900_000).
+(defun revoke-rate-limited (agent-id)
+  (gen_server:call 'cbcl-auth-shell-mnemonic-store
+                   (tuple 'revoke-rate-limited agent-id)))
+
 ;;; flush/0 — test helper: clears all mnemonic entries
 (defun flush ()
   (gen_server:call 'cbcl-auth-shell-mnemonic-store 'flush))
@@ -73,6 +83,8 @@
      (tuple 'reply (do-issue agent-id ttl opts) state))
     ((tuple 'revoke agent-id)
      (tuple 'reply (do-revoke agent-id) state))
+    ((tuple 'revoke-rate-limited agent-id)
+     (tuple 'reply (do-revoke-rate-limited agent-id) state))
     ('flush
      (mnesia:clear_table 'cbcl_mnemonic_store)
      (tuple 'reply 'ok state))))
@@ -101,9 +113,14 @@
   ;; with the phrase, so the enrollment shell can pass rotation=true
   ;; into registry:register/3 (otherwise key rotation via the public
   ;; SPAKE2 path always fails with already_registered).
+  ;; capabilities is the list the admin requested at issue_mnemonic time;
+  ;; consume/2 surfaces it so the enrollment shell can pass it into
+  ;; registry:register/3. Without this, every admin-issued mnemonic
+  ;; lands a registry entry with the default capabilities=() and the
+  ;; admin chain (REQ-013) breaks.
   (cbcl-auth-shell-mnesia:ensure-disc-table
     'cbcl_mnemonic_store
-    '(mnemonic_hmac agent_id status issued_at expires_at issuer_admin_id rotation)))
+    '(mnemonic_hmac agent_id status issued_at expires_at issuer_admin_id rotation capabilities)))
 
 ;;; -----------------------------------------------------------------------
 ;;; Internals: helpers
@@ -137,12 +154,14 @@
          (expires-at      (+ now ttl))
          (issuer-admin-id (maps:get 'issuer_admin_id opts 'undefined))
          (rotation        (maps:get 'rotation opts 'false))
+         (capabilities    (maps:get 'capabilities opts '()))
          (result
            (mnesia:transaction
              (lambda ()
                (mnesia:write
                  (tuple 'cbcl_mnemonic_store
-                        hmac agent-id 'pending now expires-at issuer-admin-id rotation))
+                        hmac agent-id 'pending now expires-at issuer-admin-id
+                        rotation capabilities))
                (tuple 'ok phrase)))))
     (case result
       ((tuple 'atomic (tuple 'ok p))
@@ -151,7 +170,8 @@
                       'issued_at       now
                       'expires_at      expires-at
                       'issuer_admin_id issuer-admin-id
-                      'rotation        rotation))
+                      'rotation        rotation
+                      'capabilities    capabilities))
        (tuple 'ok p))
       ((tuple 'aborted reason)
        (tuple 'error reason)))))
@@ -166,7 +186,7 @@
     (case (mnesia:dirty_read 'cbcl_mnemonic_store hmac)
       ('()
        (tuple 'error 'mnemonic_not_found))
-      ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status _ expires-at _ _))
+      ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status _ expires-at _ _ _))
        (cond
          ((not (=:= stored-agent-id agent-id))
           (tuple 'error 'mnemonic_not_found))
@@ -190,7 +210,7 @@
                (case (mnesia:read 'cbcl_mnemonic_store hmac)
                  ('()
                   (mnesia:abort 'mnemonic_not_found))
-                 ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status ia expires-at iai rotation))
+                 ((list (tuple 'cbcl_mnemonic_store _ stored-agent-id status ia expires-at iai rotation capabilities))
                   (cond
                     ((not (=:= stored-agent-id agent-id))
                      (mnesia:abort 'mnemonic_not_found))
@@ -200,21 +220,29 @@
                      (mnesia:abort 'mnemonic_consumed))
                     ((=:= status 'revoked)
                      (mnesia:abort 'mnemonic_revoked))
+                    ((=:= status 'rate_limit_revoked)
+                     (mnesia:abort 'mnemonic_rate_limit_revoked))
                     ('true
                      (mnesia:write
                        (tuple 'cbcl_mnemonic_store
-                              hmac stored-agent-id 'consumed ia expires-at iai rotation))
-                     (tuple 'ok rotation)))))))))
+                              hmac stored-agent-id 'consumed ia expires-at iai
+                              rotation capabilities))
+                     (tuple 'ok rotation capabilities)))))))))
     (case result
-      ((tuple 'atomic (tuple 'ok rotation))
-       (do-audit 'mnemonic_consumed (map 'agent_id agent-id 'rotation rotation))
-       (tuple 'ok (map 'status 'consumed 'rotation rotation)))
+      ((tuple 'atomic (tuple 'ok rotation capabilities))
+       (do-audit 'mnemonic_consumed
+                 (map 'agent_id agent-id 'rotation rotation 'capabilities capabilities))
+       (tuple 'ok (map 'status       'consumed
+                       'rotation     rotation
+                       'capabilities capabilities)))
       ((tuple 'aborted 'mnemonic_not_found)
        (tuple 'error 'mnemonic_not_found))
       ((tuple 'aborted 'mnemonic_consumed)
        (tuple 'error 'mnemonic_consumed))
       ((tuple 'aborted 'mnemonic_revoked)
        (tuple 'error 'mnemonic_revoked))
+      ((tuple 'aborted 'mnemonic_rate_limit_revoked)
+       (tuple 'error 'mnemonic_rate_limit_revoked))
       ((tuple 'aborted 'mnemonic_expired)
        (tuple 'error 'mnemonic_expired))
       ((tuple 'aborted reason)
@@ -225,19 +253,29 @@
 ;;; -----------------------------------------------------------------------
 
 (defun do-revoke (agent-id)
+  (do-revoke-with-status agent-id 'revoked 'mnemonic_revoked))
+
+;;; do-revoke-rate-limited/1 — same shape as revoke but uses a distinct
+;;; status so the audit trail and consume's error model can tell admin
+;;; revocation apart from rate-limit-driven revocation. Called from the
+;;; ws-handler when an agent's enroll_fail budget tips into cooldown.
+(defun do-revoke-rate-limited (agent-id)
+  (do-revoke-with-status agent-id 'rate_limit_revoked 'mnemonic_rate_limit_revoked))
+
+(defun do-revoke-with-status (agent-id new-status audit-event)
   (let ((result
           (mnesia:transaction
             (lambda ()
               (let ((pending
                       (mnesia:match_object
-                        (tuple 'cbcl_mnemonic_store '_ agent-id 'pending '_ '_ '_ '_))))
+                        (tuple 'cbcl_mnemonic_store '_ agent-id 'pending '_ '_ '_ '_ '_))))
                 (lists:foreach
-                  (lambda (rec) (mnesia:write (setelement 4 rec 'revoked)))
+                  (lambda (rec) (mnesia:write (setelement 4 rec new-status)))
                   pending)
-                'ok)))))
+                (length pending))))))
     (case result
-      ((tuple 'atomic 'ok)
-       (do-audit 'mnemonic_revoked (map 'agent_id agent-id))
+      ((tuple 'atomic n)
+       (do-audit audit-event (map 'agent_id agent-id 'count n))
        'ok)
       ((tuple 'aborted reason)
        (tuple 'error reason)))))

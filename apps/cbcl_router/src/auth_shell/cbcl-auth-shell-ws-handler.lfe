@@ -109,11 +109,26 @@
 ;;; Bump only when the handshake actually fails. This is what the
 ;;; enroll_fail and system_enroll_fail scopes are sized for — failures
 ;;; per window, not total frames.
+;;;
+;;; When the per-agent enroll_fail bump tips into the rate-limited or
+;;; cooldown shape, that means the 5-failures-per-10-min budget for this
+;;; agent is exhausted (NFR-005). Mark every pending mnemonic for the
+;;; agent as 'rate_limit_revoked' so the same phrase can't be retried
+;;; once the sliding window clears — the 15-minute reissue cooldown is
+;;; enforced by the rate-limiter scope-config (cooldown_ms = 900_000).
 (defun rate-limit-bump-fail (agent-id)
   (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'system_enroll_fail #"system"))
   (case agent-id
     ('undefined 'ok)
-    (id (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'enroll_fail id))))
+    (id
+      (case (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'enroll_fail id))
+        (`#(error rate_limited)
+          (catch (cbcl-auth-shell-mnemonic-store:revoke-rate-limited id))
+          'ok)
+        (`#(error #(cooldown ,_))
+          (catch (cbcl-auth-shell-mnemonic-store:revoke-rate-limited id))
+          'ok)
+        (_ 'ok))))
   'ok)
 
 (defun reply-error (state code message)

@@ -137,3 +137,35 @@
               (cbcl-auth-shell-mnemonic-store:validate agent-id phrase))
     (is-equal (tuple 'error 'mnemonic_expired)
               (cbcl-auth-shell-mnemonic-store:consume agent-id phrase))))
+
+;;; -----------------------------------------------------------------------
+;;; Regression: capabilities round-trip from issue → consume so the
+;;; enrollment shell can pass them to registry:register/3 (P1 review).
+;;; -----------------------------------------------------------------------
+
+(deftest test-mnemonic-issue-stores-capabilities
+  (fresh)
+  (let* ((agent-id #"agent-caps-test")
+         (issued   (cbcl-auth-shell-mnemonic-store:issue agent-id 300
+                     (map 'capabilities (list 'admin))))
+         (phrase   (element 2 issued)))
+    (case (cbcl-auth-shell-mnemonic-store:consume agent-id phrase)
+      ((tuple 'ok info)
+        (is-equal (list 'admin) (maps:get 'capabilities info)))
+      (other (is-equal 'expected-admin-caps other)))))
+
+;;; -----------------------------------------------------------------------
+;;; Regression: revoke-rate-limited/1 marks pending phrases as
+;;; 'rate_limit_revoked' so subsequent consume returns the distinct
+;;; mnemonic_rate_limit_revoked error rather than allowing redemption
+;;; once the limiter sliding window clears (P1 review).
+;;; -----------------------------------------------------------------------
+
+(deftest test-mnemonic-revoke-rate-limited
+  (fresh)
+  (let* ((agent-id #"agent-rl-revoke")
+         (issued   (cbcl-auth-shell-mnemonic-store:issue agent-id 300 (map)))
+         (phrase   (element 2 issued)))
+    (cbcl-auth-shell-mnemonic-store:revoke-rate-limited agent-id)
+    (is-equal (tuple 'error 'mnemonic_rate_limit_revoked)
+              (cbcl-auth-shell-mnemonic-store:consume agent-id phrase))))
