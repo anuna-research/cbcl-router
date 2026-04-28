@@ -51,13 +51,15 @@
       (_
         (case (cbcl-auth-shell-challenge-store:issue agent-id)
           ((tuple 'ok challenge)
-            (let ((id    (maps:get 'challenge_id challenge))
-                  (nonce (maps:get 'nonce        challenge))
-                  (exp   (maps:get 'expires_at   challenge 0)))
+            (let ((id     (maps:get 'challenge_id  challenge))
+                  (nonce  (maps:get 'nonce         challenge))
+                  ;; Internal store uses ms; HTTP API exposes Unix seconds
+                  ;; for parity with iat/exp in the JWT (RFC 7519).
+                  (exp-ms (maps:get 'expires_at_ms challenge 0)))
               (reply-json req 200
                 (map 'challenge_id (b64url id)
                      'nonce        (hex nonce)
-                     'expires_at   exp))))
+                     'expires_at   (div exp-ms 1000)))))
           ((tuple 'error reason)
             (reply-json req 500
               (map 'error  #"CHALLENGE_ISSUE_FAILED"

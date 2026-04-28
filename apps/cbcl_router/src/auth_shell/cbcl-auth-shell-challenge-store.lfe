@@ -107,7 +107,9 @@
          (expires-at   (+ (cbcl-auth-shell-clock:now-ms) 60000)))
     (ets:insert 'cbcl_auth_challenges
                 (tuple challenge-id agent-id nonce expires-at))
-    (tuple 'ok (map 'challenge_id challenge-id 'nonce nonce))))
+    (tuple 'ok (map 'challenge_id   challenge-id
+                    'nonce          nonce
+                    'expires_at_ms  expires-at))))
 
 (defun do-consume (challenge-id)
   ;; Delete atomically (single-use), then check expiry.
