@@ -6,7 +6,8 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <img alt="Stage: skeleton" src="https://img.shields.io/badge/stage-skeleton-orange">
+  <img alt="Stage: experimental" src="https://img.shields.io/badge/stage-experimental-orange">
+  <img alt="Auth: unaudited" src="https://img.shields.io/badge/auth-unaudited-red">
   <img alt="Parser: 156/156 vs Lean oracle" src="https://img.shields.io/badge/parser-156%2F156%20vs%20Lean%20oracle-brightgreen">
   <img alt="Runtime: OTP 26+ / LFE" src="https://img.shields.io/badge/runtime-OTP%2026%2B%20%E2%80%A2%20LFE-blueviolet">
 </p>
