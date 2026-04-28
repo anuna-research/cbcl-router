@@ -17,3 +17,8 @@
 apps/cbcl_router/priv/server-secret.bin
 apps/cbcl_router/priv/router-keypair.bin
 apps/cbcl_router/priv/audit-log.bin
+
+# Compiled NIF artifacts (rebuilt from c_src/cbcl_ristretto.c on every build)
+apps/cbcl_router/c_src/*.o
+apps/cbcl_router/c_src/*.d
+apps/cbcl_router/priv/*.so
