@@ -174,3 +174,20 @@
               (is-equal agent-id (maps:get 'agent_id claims)))
             (other (is-equal 'expected-verify-ok other)))))
       (other (is-equal 'expected-issue-ok other)))))
+
+;;; -----------------------------------------------------------------------
+;;; Regression: cbcl-crypto-challenge:build/3 crashes with badarg on
+;;; non-integer timestamps (atoms, binaries, lists). The /verify handler
+;;; now validates ts in field-parsing so a malformed POST returns 400
+;;; instead of consuming the challenge nonce and then crashing in build/3.
+;;; -----------------------------------------------------------------------
+
+(deftest test-challenge-build-crashes-on-non-integer-timestamp
+  (let ((nonce (binary:copy (binary 0) 32))
+        (id    #"agent-x"))
+    (case (catch (cbcl-crypto-challenge:build nonce 'not_a_number id))
+      (`#(EXIT ,_) (is 'true))
+      (other       (is-equal 'expected-crash other)))
+    (case (catch (cbcl-crypto-challenge:build nonce #"binary" id))
+      (`#(EXIT ,_) (is 'true))
+      (other       (is-equal 'expected-crash other)))))

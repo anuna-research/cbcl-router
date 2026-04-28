@@ -92,8 +92,20 @@
                (=:= sig-hex 'undefined)
                (=:= ts      'undefined))
             (reply-json req2 400 (map 'error #"MISSING_FIELDS")))
+          ;; Timestamp must be a non-negative 64-bit unsigned integer.
+          ;; cbcl-crypto-challenge:build/3 packs it into a 64-bit big-
+          ;; endian field and would crash with badarg on a non-int or
+          ;; out-of-range value. Reject in field-parsing so a malformed
+          ;; request 400s instead of consuming the challenge nonce.
+          ((not (valid-timestamp? ts))
+            (reply-json req2 400 (map 'error #"BAD_TIMESTAMP")))
           ('true
             (verify-step-2-consume req2 cid-b64 sig-hex ts)))))))
+
+(defun valid-timestamp? (ts)
+  (and (is_integer ts)
+       (>= ts 0)
+       (=< ts 18446744073709551615)))    ; 2^64 - 1
 
 (defun verify-step-2-consume (req cid-b64 sig-hex ts)
   (case (b64url-decode cid-b64)
