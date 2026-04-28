@@ -15,6 +15,10 @@
 
 (defun start (_type _args)
   (load-env-overrides)
+  ;; Mnesia disc schema must exist before the registry / mnemonic-store
+  ;; / audit-log workers start, otherwise their disc_copies create_table
+  ;; calls abort with bad_type on a clean named release node.
+  (cbcl-auth-shell-mnesia:ensure-disc-schema)
   (let* ((port (application:get_env 'cbcl_router 'http_port 18080))
          (dispatch (cowboy_router:compile
                     (list (tuple '_
