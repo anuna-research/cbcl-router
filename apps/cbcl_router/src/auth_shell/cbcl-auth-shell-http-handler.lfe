@@ -85,29 +85,40 @@
       (reply-json req2 400 (map 'error err)))
     ((tuple 'ok body req2)
       (let ((cid-b64 (maps:get #"challenge_id" body 'undefined))
-            (sig-hex (maps:get #"signature"    body 'undefined))
+            (sig-b64 (maps:get #"signature"    body 'undefined))
             (ts      (maps:get #"timestamp"    body 'undefined)))
         (cond
           ((or (=:= cid-b64 'undefined)
-               (=:= sig-hex 'undefined)
+               (=:= sig-b64 'undefined)
                (=:= ts      'undefined))
             (reply-json req2 400 (map 'error #"MISSING_FIELDS")))
           ;; Timestamp must be a non-negative 64-bit unsigned integer.
           ;; cbcl-crypto-challenge:build/3 packs it into a 64-bit big-
-          ;; endian field and would crash with badarg on a non-int or
-          ;; out-of-range value. Reject in field-parsing so a malformed
-          ;; request 400s instead of consuming the challenge nonce.
+          ;; endian field and would crash with badarg on a non-integer
+          ;; value. Reject in field-parsing so a malformed request 400s
+          ;; instead of consuming the challenge nonce.
           ((not (valid-timestamp? ts))
             (reply-json req2 400 (map 'error #"BAD_TIMESTAMP")))
+          ;; Freshness window per REQ-009 / ADR-006: |ts - router_clock|
+          ;; must be ≤ 30s. Defends against replay across long delays
+          ;; and far-future signatures forged before clock-skew correction.
+          ((stale-timestamp? ts)
+            (reply-json req2 401 (map 'error #"TIMESTAMP_STALE")))
           ('true
-            (verify-step-2-consume req2 cid-b64 sig-hex ts)))))))
+            (verify-step-2-consume req2 cid-b64 sig-b64 ts)))))))
+
+(defun verify-skew-seconds () 30)
 
 (defun valid-timestamp? (ts)
   (and (is_integer ts)
        (>= ts 0)
        (=< ts 18446744073709551615)))    ; 2^64 - 1
 
-(defun verify-step-2-consume (req cid-b64 sig-hex ts)
+(defun stale-timestamp? (ts)
+  (let ((now (cbcl-auth-shell-clock:now-unix)))
+    (> (abs (- now ts)) (verify-skew-seconds))))
+
+(defun verify-step-2-consume (req cid-b64 sig-b64 ts)
   (case (b64url-decode cid-b64)
     ((tuple 'error _) (reply-json req 400 (map 'error #"BAD_CHALLENGE_ID")))
     ((tuple 'ok cid)
@@ -119,9 +130,9 @@
         ((tuple 'error 'challenge_consumed)
           (reply-json req 409 (map 'error #"CHALLENGE_CONSUMED")))
         ((tuple 'ok challenge)
-          (verify-step-3-lookup req challenge sig-hex ts))))))
+          (verify-step-3-lookup req challenge sig-b64 ts))))))
 
-(defun verify-step-3-lookup (req challenge sig-hex ts)
+(defun verify-step-3-lookup (req challenge sig-b64 ts)
   (let ((bound-id (maps:get 'agent_id challenge))
         (nonce    (maps:get 'nonce    challenge)))
     (case (cbcl-auth-shell-registry:lookup bound-id)
@@ -132,17 +143,33 @@
           ('revoked
             (reply-json req 403 (map 'error #"AGENT_REVOKED")))
           (_
-            (verify-step-4-signature req bound-id nonce ts sig-hex
+            (verify-step-4-signature req bound-id nonce ts sig-b64
                                      (maps:get 'public_key rec))))))))
 
-(defun verify-step-4-signature (req bound-id nonce ts sig-hex pk)
-  (case (hex-decode sig-hex)
-    ((tuple 'error _) (reply-json req 400 (map 'error #"BAD_SIGNATURE_HEX")))
+(defun verify-step-4-signature (req bound-id nonce ts sig-b64 pk)
+  ;; Per CON-006 / SPEC-007 §1140 the auth signature is base64-encoded
+  ;; (64 bytes Ed25519 → 88-char b64 with padding, or 86-char b64url).
+  ;; Accept both standard and url-safe variants.
+  (case (decode-sig sig-b64)
+    ((tuple 'error _) (reply-json req 400 (map 'error #"BAD_SIGNATURE")))
     ((tuple 'ok sig)
-      (let ((msg (cbcl-crypto-challenge:build nonce ts bound-id)))
-        (case (cbcl-crypto-ed25519:verify pk msg sig)
-          ('false (reply-json req 401 (map 'error #"SIGNATURE_INVALID")))
-          ('true  (verify-step-5-issue-jwt req bound-id)))))))
+      (cond
+        ((not (=:= (byte_size sig) 64))
+          (reply-json req 400 (map 'error #"BAD_SIGNATURE_LENGTH")))
+        ('true
+          (let ((msg (cbcl-crypto-challenge:build nonce ts bound-id)))
+            (case (cbcl-crypto-ed25519:verify pk msg sig)
+              ('false (reply-json req 401 (map 'error #"SIGNATURE_INVALID")))
+              ('true  (verify-step-5-issue-jwt req bound-id)))))))))
+
+(defun decode-sig (b)
+  ;; Try url-safe first (no padding) then fall back to standard base64.
+  (case (catch (base64:decode b (map 'mode 'urlsafe 'padding 'false)))
+    (`#('EXIT ,_)
+      (case (catch (base64:decode b))
+        (`#('EXIT ,_) (tuple 'error 'bad_base64))
+        (decoded      (tuple 'ok decoded))))
+    (decoded (tuple 'ok decoded))))
 
 (defun verify-step-5-issue-jwt (req bound-id)
   ;; session-token:issue returns {ok, #{token => Bin, expires_at_ms => Ms}}.
