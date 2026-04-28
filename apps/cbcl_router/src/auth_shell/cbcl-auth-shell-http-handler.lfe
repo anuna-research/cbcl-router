@@ -133,9 +133,17 @@
           ('true  (verify-step-5-issue-jwt req bound-id)))))))
 
 (defun verify-step-5-issue-jwt (req bound-id)
+  ;; session-token:issue returns {ok, #{token => Bin, expires_at_ms => Ms}}.
+  ;; Unwrap so the JSON body has the bearer string at the top level —
+  ;; clients use `token` as the Authorization value, not a nested map.
   (case (cbcl-auth-shell-session-token:issue bound-id)
-    ((tuple 'ok token)
-      (reply-json req 200 (map 'token token 'agent_id bound-id)))
+    ((tuple 'ok token-map)
+      (let ((token  (maps:get 'token         token-map))
+            (exp-ms (maps:get 'expires_at_ms token-map 0)))
+        (reply-json req 200
+          (map 'token       token
+               'agent_id    bound-id
+               'expires_at  (div exp-ms 1000)))))
     ((tuple 'error reason)
       (reply-json req 500
         (map 'error  #"TOKEN_ISSUE_FAILED"
