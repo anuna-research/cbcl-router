@@ -4,8 +4,14 @@
 # ---------- builder ----------
 FROM erlang:28-slim AS builder
 
+# libsodium-dev + pkg-config: needed by enacl and the in-tree
+# cbcl_ristretto NIF (apps/cbcl_router/c_src/cbcl_ristretto.c).
+# Without these, the C compile of enacl_nif.c and cbcl_ristretto.c
+# fails with `fatal error: 'sodium.h' file not found`.
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates curl git \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates curl git \
+        libsodium-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 
 # rebar3 single-binary install
@@ -26,10 +32,12 @@ RUN rebar3 as prod release
 # ---------- runtime ----------
 FROM erlang:28-slim AS runtime
 
-# `openssl` is needed by some transitive crypto code; `libstdc++` is
-# pulled in by the erlang base but harmless to pin.
+# Runtime needs:
+#   libsodium23 — dlopen target of the enacl + cbcl_ristretto NIFs
+#   libssl3     — used by transitive crypto code
 RUN apt-get update \
- && apt-get install -y --no-install-recommends ca-certificates libssl3 \
+ && apt-get install -y --no-install-recommends \
+        ca-certificates libssl3 libsodium23 \
  && rm -rf /var/lib/apt/lists/* \
  && useradd --system --create-home --shell /bin/false cbcl
 
