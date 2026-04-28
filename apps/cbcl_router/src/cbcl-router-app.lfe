@@ -15,6 +15,10 @@
 
 (defun start (_type _args)
   (load-env-overrides)
+  ;; Mnesia disc schema must exist before the registry / mnemonic-store
+  ;; / audit-log workers start, otherwise their disc_copies create_table
+  ;; calls abort with bad_type on a clean named release node.
+  (cbcl-auth-shell-mnesia:ensure-disc-schema)
   (let* ((port (application:get_env 'cbcl_router 'http_port 18080))
          (dispatch (cowboy_router:compile
                     (list (tuple '_
@@ -25,6 +29,22 @@
                                      'cbcl-agent-ws '())
                               (tuple "/receipts/:receipt_id"
                                      'cbcl-receipt-handler '())
+                              (tuple "/auth/v1/challenge"
+                                     'cbcl-auth-shell-http-handler '())
+                              (tuple "/auth/v1/verify"
+                                     'cbcl-auth-shell-http-handler '())
+                              (tuple "/auth/v1/router-pubkey"
+                                     'cbcl-auth-shell-http-handler '())
+                              (tuple "/auth/v1/enroll/initiate"
+                                     'cbcl-auth-shell-ws-handler '())
+                              (tuple "/admin/v1/mnemonic"
+                                     'cbcl-auth-shell-admin-handler '())
+                              (tuple "/admin/v1/revoke"
+                                     'cbcl-auth-shell-admin-handler '())
+                              (tuple "/admin/v1/agents"
+                                     'cbcl-auth-shell-admin-handler '())
+                              (tuple "/metrics"
+                                     'cbcl-auth-shell-metrics-handler '())
                               (tuple "/healthz"
                                      'cbcl-health-handler '(healthz))
                               (tuple "/readyz"
@@ -32,11 +52,19 @@
          (sup-result (cbcl-router-sup:start_link)))
     (case sup-result
       ((tuple 'ok sup-pid)
-       (cowboy:start_clear 'cbcl-router-http
-         (list (tuple 'port port))
-         (map 'env (map 'dispatch dispatch)))
-       (io:format "cbcl-lfe-router listening on 0.0.0.0:~w~n" (list port))
-       (tuple 'ok sup-pid))
+       ;; Register Prometheus metrics before accepting traffic so the first
+       ;; observation can't lose a counter to declare-after-inc races.
+       (cbcl-auth-shell-observability:setup)
+       ;; Bootstrap admin must be registered before accepting requests (REQ-013).
+       (case (cbcl-auth-shell-bootstrap-admin:init)
+         ('ok
+          (cowboy:start_clear 'cbcl-router-http
+            (list (tuple 'port port))
+            (map 'env (map 'dispatch dispatch)))
+          (io:format "cbcl-lfe-router listening on 0.0.0.0:~w~n" (list port))
+          (tuple 'ok sup-pid))
+         ((tuple 'error reason)
+          (tuple 'error reason))))
       (other other))))
 
 ;; Allow ops-time overrides via env vars so the release can read

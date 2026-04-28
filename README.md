@@ -6,7 +6,8 @@
 
 <p align="center">
   <a href="LICENSE"><img alt="License: Apache-2.0" src="https://img.shields.io/badge/license-Apache--2.0-blue"></a>
-  <img alt="Stage: skeleton" src="https://img.shields.io/badge/stage-skeleton-orange">
+  <img alt="Stage: experimental" src="https://img.shields.io/badge/stage-experimental-orange">
+  <img alt="Auth: unaudited" src="https://img.shields.io/badge/auth-unaudited-red">
   <img alt="Parser: 156/156 vs Lean oracle" src="https://img.shields.io/badge/parser-156%2F156%20vs%20Lean%20oracle-brightgreen">
   <img alt="Runtime: OTP 26+ / LFE" src="https://img.shields.io/badge/runtime-OTP%2026%2B%20%E2%80%A2%20LFE-blueviolet">
 </p>
@@ -230,12 +231,21 @@ cbcl-lfe-router/
 
 ## Building
 
-Requires **Erlang/OTP 26+**, **rebar3**, and the **rebar3_lfe plugin**.
+Requires:
+- **Erlang/OTP 26+**, **rebar3**, and the **rebar3_lfe plugin**
+- **libsodium** + headers (used by `enacl` and the in-tree Ristretto255
+  NIF for SPEC-007 agent auth). Install via:
+  - macOS: `brew install libsodium pkg-config`
+  - Debian/Ubuntu: `sudo apt-get install libsodium-dev pkg-config`
+- **pkg-config** (the rebar.config resolves sodium flags via
+  `pkg-config --cflags/--libs libsodium`). For environments without
+  pkg-config, set `CBCL_SODIUM_CFLAGS` / `CBCL_SODIUM_LDFLAGS` in
+  the env before invoking rebar3.
 
 ```bash
-rebar3 compile                    # compile LFE + Erlang
+rebar3 compile                    # compile LFE + Erlang + Ristretto NIF
 rebar3 shell                      # interactive development
-rebar3 eunit                      # run unit tests
+rebar3 eunit                      # run unit tests (~180 cases)
 rebar3 as prod release            # production release
 ```
 
@@ -254,6 +264,9 @@ End-to-end round trip (HTTP ingress → WS agent → receipt):
 ```
 
 Deploy: `fly deploy`. See [docs/DEPLOY-FLY.md](docs/DEPLOY-FLY.md).
+
+Agent authentication walkthrough (bootstrap, issue invites, enrol agents,
+revoke): [docs/AGENT-AUTH.md](docs/AGENT-AUTH.md).
 
 [↑ Back to top](#cbcl-lfe-router)
 

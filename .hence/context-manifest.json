@@ -1,0 +1,45 @@
+{
+  "task_id": "core-spake2",
+  "token_budget": 8000,
+  "tokens_used": 448,
+  "elements_selected": [
+    {
+      "source": "plan-meta/description",
+      "content": "Implement cbcl-crypto-spake2 (REQ-005, NFR-002) — the SPAKE2 state\n     machine on Ristretto255. Covers both initiator (agent) and responder\n     (router) roles. Includes: password derivation via HKDF-SHA256 with\n     the spec's salt/info strings\n     group generators M and N per RFC 9382\n     transcript hashing with RFC 9382 length-prefix framing over\n     lv(idA)|lv(idB)|lv(msg_A)|lv(msg_B)|lv(K_spake2)|lv(w_bytes)\n     key K = HKDF-SHA256(transcript, salt='', info='cbcl-session-key-v1', 32)\n     MAC_A/MAC_B with the exact label strings from the spec\n     MAC comparison. Pure — no I/O, all randomness injected by the shell.",
+      "token_cost": 159,
+      "priority": "PlanMeta"
+    },
+    {
+      "source": "memory/episodic/task-deps-and-layout-changes",
+      "content": "Modified 17 files (+318, -8): apps/cbcl_router/src/auth_shell/cbcl-auth-shell-audit-log.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-challenge-store.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-enrollment.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe and 12 more",
+      "token_cost": 89,
+      "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-shell-entropy-clock-changes",
+      "content": "Modified 3 files (+15, -12): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-clock.lfe, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-entropy.lfe",
+      "token_cost": 44,
+      "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-shell-rate-limiter-changes",
+      "content": "Modified 4 files (+239, -5): .hence/context-manifest.json, apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe, apps/cbcl_router/src/cbcl-router-sup.lfe, apps/cbcl_router/test/cbcl-auth-shell-rate-limiter-tests.lfe",
+      "token_cost": 56,
+      "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-boundary-enforcement-changes",
+      "content": "Modified 3 files (+157, -0): .github/workflows/ci.yml, rebar.config, scripts/check-boundary.escript",
+      "token_cost": 24,
+      "priority": "AgentMemory"
+    },
+    {
+      "source": "memory/episodic/task-core-subkeys-macs-changes",
+      "content": "Modified 8 files (+159, -17): .hence/context-manifest.json, apps/cbcl_router/src/crypto_core/cbcl-crypto-audit-mac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-mnemonic-hmac.lfe, apps/cbcl_router/src/crypto_core/cbcl-crypto-subkeys.lfe, apps/cbcl_router/test/cbcl-crypto-audit-mac-tests.lfe and 3 more",
+      "token_cost": 76,
+      "priority": "AgentMemory"
+    }
+  ],
+  "elements_excluded": [],
+  "constructed_at": "2026-04-25T00:06:54Z"
+}

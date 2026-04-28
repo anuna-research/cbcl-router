@@ -6,9 +6,15 @@
   {applications,
    [kernel,
     stdlib,
+    crypto,
+    mnesia,
     cowboy,
     jsx,
-    lfe
+    lfe,
+    enacl,
+    jose,
+    prometheus,
+    telemetry
    ]},
   {env, [
     {http_port, 18080},
