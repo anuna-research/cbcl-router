@@ -129,10 +129,10 @@
 
 (defun handle-list-agents (req _admin-id)
   (case (catch (cbcl-auth-shell-registry:list))
-    (`#('error ,reason)
-      (reply-json req 500 (map 'error #"LIST_FAILED" 'reason (atom-to-bin reason))))
-    (entries (when (is_list entries))
+    (`#(ok ,entries) (when (is_list entries))
       (reply-json req 200 (map 'agents (lists:map #'sanitise-entry/1 entries))))
+    (`#(error ,reason)
+      (reply-json req 500 (map 'error #"LIST_FAILED" 'reason (atom-to-bin reason))))
     (_ (reply-json req 500 (map 'error #"LIST_FAILED")))))
 
 (defun sanitise-entry (entry)
