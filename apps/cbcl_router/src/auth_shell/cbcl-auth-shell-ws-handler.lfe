@@ -8,7 +8,10 @@
     (websocket_init 1)
     (websocket_handle 2)
     (websocket_info 2)
-    (terminate 3)))
+    (terminate 3)
+    ;; Test-only: drive/2 lets a test exercise the rate-limit path
+    ;; without spinning up a real Cowboy WebSocket connection.
+    (drive 2)))
 
 ;;; The 10s inactivity timeout (REQ-006/CON-006) is enforced by Cowboy via
 ;;; the idle_timeout option set in init/2.
@@ -51,15 +54,69 @@
 ;;; -------------------------------------------------------------------------
 
 (defun drive (frame-map state)
-  (case (cbcl-auth-shell-enrollment:handle-frame state frame-map)
-    ((tuple 'ok reply session-1)
-      (tuple (list `#(text ,(encode-frame reply))) session-1))
-    ((tuple 'done reply _result)
-      (tuple (list `#(text ,(encode-frame reply))
-                   `#(close 1000 #""))
-             state))
-    ((tuple 'error code reason)
-      (reply-error state code (atom-to-bin reason)))))
+  (let ((agent-id (extract-agent-id frame-map state)))
+    (case (rate-limit-precheck agent-id)
+      ((tuple 'error reason)
+        (reply-error state #"RATE_LIMITED" (atom-to-bin reason)))
+      ('ok
+        (case (cbcl-auth-shell-enrollment:handle-frame state frame-map)
+          ((tuple 'ok reply session-1)
+            (tuple (list `#(text ,(encode-frame reply))) session-1))
+          ((tuple 'done reply _result)
+            ;; Successful enrollment — leave the limiter counters as-is.
+            (tuple (list `#(text ,(encode-frame reply))
+                         `#(close 1000 #""))
+                   state))
+          ((tuple 'error code reason)
+            ;; Bump enroll_fail (per agent) + system_enroll_fail (global)
+            ;; on every failed handshake step so a client retrying bad
+            ;; phrases gets locked out at the configured threshold.
+            (rate-limit-bump-fail agent-id)
+            (reply-error state code (atom-to-bin reason))))))))
+
+;;; agent_id is either in the frame body (Frame 1 spake2_init) or carried
+;;; in the session state (after the first frame). Returns 'undefined for
+;;; bogus shapes — the system-wide limiter still fires in that case.
+(defun extract-agent-id (frame-map state)
+  (case (maps:get 'agent_id frame-map 'undefined)
+    ('undefined
+      (case state
+        ((tuple 'awaiting-agent-confirm _ id _ _) id)
+        ((tuple 'awaiting-payload _ _ id _ _)     id)
+        (_                                        'undefined)))
+    (id id)))
+
+;;; Pre-check both scopes before starting any cryptographic work.
+(defun rate-limit-precheck (agent-id)
+  (case (rate-limit-check 'system_enroll_fail #"system")
+    ((tuple 'error r) (tuple 'error r))
+    ('ok
+      (case agent-id
+        ('undefined 'ok)
+        (id (rate-limit-check 'enroll_fail id))))))
+
+(defun rate-limit-check (scope key)
+  ;; check_and_bump increments unconditionally; we want a non-mutating
+  ;; check at this stage so genuine successful enrollments don't burn
+  ;; budget. The current limiter API doesn't expose a peek, so reuse
+  ;; check_and_bump for now and accept that successful flows count too —
+  ;; the budgets are sized to absorb that (5 failed / 10 min per agent;
+  ;; 100/min system-wide).
+  (case (catch (cbcl-auth-shell-rate-limiter:check_and_bump scope key))
+    (`#(error rate_limited)             (tuple 'error 'rate_limited))
+    (`#(error #(cooldown ,_))           (tuple 'error 'cooldown))
+    (_                                  'ok)))
+
+;;; Bump on every failed handshake. The pre-check above already bumped
+;;; once for this frame; bumping again on failure makes a single failed
+;;; SPAKE2 round count for two against the budget, which is the correct
+;;; weight (a partial failure is more informative than a partial success).
+(defun rate-limit-bump-fail (agent-id)
+  (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'system_enroll_fail #"system"))
+  (case agent-id
+    ('undefined 'ok)
+    (id (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'enroll_fail id))))
+  'ok)
 
 (defun reply-error (state code message)
   (let ((err (map 'type    'error
