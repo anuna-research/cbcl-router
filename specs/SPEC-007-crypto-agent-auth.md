@@ -1173,9 +1173,26 @@ GET /auth/v1/enroll/initiate (WebSocket upgrade)
 
     Frame 1  Agent  → Router: {"type":"spake2_init",
                                "agent_id":    "<utf8>",
+                               "phrase":      ["<word>","<word>","<word>"],
                                "msg_a":       "<base64(32)>"}
     Frame 2  Router → Agent:  {"type":"spake2_resp",
                                "msg_b":       "<base64(32)>"}
+
+  Note on the `phrase` field in Frame 1: the current cbcl-lfe-router
+  implementation requires the agent to transmit the BIP39 phrase in
+  Frame 1 because the mnemonic_store retains only the HMAC identity of
+  issued phrases (CON-002), not the phrase itself, so the router cannot
+  independently derive the SPAKE2 password scalar `w`. This is a
+  documented deviation from a pure SPAKE2 deployment: the password is
+  on the wire in Frame 1, so an active or passive observer of the
+  WebSocket session can replay enrollment with their own ed25519
+  keypair (the ADR-007 attacker scenario, with the bar lowered from
+  active MITM to passive observation). The router still rejects the
+  legitimate agent at Frame 5 via MNEMONIC_CONSUMED in this case, so
+  out-of-band detection of the attack is preserved. A future revision
+  should extend the mnemonic_store to retain `word_index_bytes`
+  encrypted at rest under server_secret so Frame 1 can drop the
+  `phrase` field; this requires a CON-002 update.
     Frame 3  Agent  → Router: {"type":"agent_confirm",
                                "mac_a":       "<base64(32)>"}
     Frame 4  Router → Agent:  {"type":"router_confirm",

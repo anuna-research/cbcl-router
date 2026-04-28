@@ -230,12 +230,21 @@ cbcl-lfe-router/
 
 ## Building
 
-Requires **Erlang/OTP 26+**, **rebar3**, and the **rebar3_lfe plugin**.
+Requires:
+- **Erlang/OTP 26+**, **rebar3**, and the **rebar3_lfe plugin**
+- **libsodium** + headers (used by `enacl` and the in-tree Ristretto255
+  NIF for SPEC-007 agent auth). Install via:
+  - macOS: `brew install libsodium pkg-config`
+  - Debian/Ubuntu: `sudo apt-get install libsodium-dev pkg-config`
+- **pkg-config** (the rebar.config resolves sodium flags via
+  `pkg-config --cflags/--libs libsodium`). For environments without
+  pkg-config, set `CBCL_SODIUM_CFLAGS` / `CBCL_SODIUM_LDFLAGS` in
+  the env before invoking rebar3.
 
 ```bash
-rebar3 compile                    # compile LFE + Erlang
+rebar3 compile                    # compile LFE + Erlang + Ristretto NIF
 rebar3 shell                      # interactive development
-rebar3 eunit                      # run unit tests
+rebar3 eunit                      # run unit tests (~180 cases)
 rebar3 as prod release            # production release
 ```
 
