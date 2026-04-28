@@ -264,6 +264,9 @@ End-to-end round trip (HTTP ingress → WS agent → receipt):
 
 Deploy: `fly deploy`. See [docs/DEPLOY-FLY.md](docs/DEPLOY-FLY.md).
 
+Agent authentication walkthrough (bootstrap, issue invites, enrol agents,
+revoke): [docs/AGENT-AUTH.md](docs/AGENT-AUTH.md).
+
 [↑ Back to top](#cbcl-lfe-router)
 
 ---
