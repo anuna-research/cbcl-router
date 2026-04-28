@@ -56,7 +56,7 @@
   ;; but overwriting the references prevents accidental reuse.
   (case session
     ((tuple 'awaiting-agent-confirm _ _ _ _) 'ok)
-    ((tuple 'awaiting-payload _k _mac-b _agent-id _phrase _rotation) 'ok)
+    ((tuple 'awaiting-payload _k _mac-b _agent-id _phrase _rotation _caps) 'ok)
     (_ 'ok)))
 
 (defun handle-frame (session frame)
@@ -65,8 +65,8 @@
       (handle-spake2-init deployment-id frame))
     ((tuple 'awaiting-agent-confirm spake-state agent-id phrase deployment-id)
       (handle-agent-confirm spake-state agent-id phrase deployment-id frame))
-    ((tuple 'awaiting-payload k _mac-b agent-id phrase rotation)
-      (handle-enroll-payload k agent-id phrase rotation frame))
+    ((tuple 'awaiting-payload k _mac-b agent-id phrase rotation capabilities)
+      (handle-enroll-payload k agent-id phrase rotation capabilities frame))
     (_ (tuple 'error 'PROTOCOL_VIOLATION 'unexpected_frame))))
 
 ;;; -------------------------------------------------------------------------
@@ -130,15 +130,21 @@
             ((tuple 'error other)
               (tuple 'error 'MNEMONIC_INVALID other))
             ((tuple 'ok consumed-info)
-              ;; Carry the rotation bit issued with the phrase into the
-              ;; awaiting-payload state so register-and-ack can pass it
-              ;; into registry:register/3 — without this, every re-enrol
-              ;; via the public SPAKE2 path fails with already_registered.
-              (let ((k        (extract-session-key s2))
-                    (rotation (maps:get 'rotation consumed-info 'false)))
+              ;; Carry both the rotation bit AND the requested capabilities
+              ;; from the issued phrase into the awaiting-payload state so
+              ;; register-and-ack can pass them to registry:register/3.
+              ;; Without rotation, every re-enrol fails with already_
+              ;; registered. Without capabilities, every issued admin/
+              ;; non-default agent gets registered with the registry
+              ;; default of () — bootstrap-admin can't mint new admins
+              ;; (REQ-013) and require_admin/1 fails on those agents.
+              (let ((k            (extract-session-key s2))
+                    (rotation     (maps:get 'rotation     consumed-info 'false))
+                    (capabilities (maps:get 'capabilities consumed-info '())))
                 (tuple 'ok
                   (map 'type 'router_confirm 'mac_b mac-b)
-                  (tuple 'awaiting-payload k mac-b agent-id phrase rotation))))))))
+                  (tuple 'awaiting-payload k mac-b agent-id phrase
+                                           rotation capabilities))))))))
     (_ (tuple 'error 'PROTOCOL_VIOLATION 'expected_agent_confirm))))
 
 ;;; The SPAKE2 step2 result for the responder is {ok, mac_b, s2} where s2
@@ -155,7 +161,7 @@
 ;;; register the agent's Ed25519 public key; encrypt and emit the ack.
 ;;; -------------------------------------------------------------------------
 
-(defun handle-enroll-payload (k agent-id _phrase rotation frame)
+(defun handle-enroll-payload (k agent-id _phrase rotation capabilities frame)
   (case frame
     ((map 'type 'enroll_payload 'ciphertext ct)
       (case (cbcl-crypto-aead:decrypt k (payload-nonce) (payload-aad) ct)
@@ -167,10 +173,10 @@
             ((tuple 'error reason)
               (tuple 'error 'PAYLOAD_MALFORMED reason))
             ((tuple 'ok payload)
-              (process-decrypted-payload k agent-id rotation payload))))))
+              (process-decrypted-payload k agent-id rotation capabilities payload))))))
     (_ (tuple 'error 'PROTOCOL_VIOLATION 'expected_enroll_payload))))
 
-(defun process-decrypted-payload (k agent-id rotation payload)
+(defun process-decrypted-payload (k agent-id rotation capabilities payload)
   (let* ((claimed-id (maps:get 'agent_id payload))
          (pubkey     (maps:get 'ed25519_public_key payload))
          (ts         (maps:get 'timestamp payload))
@@ -188,13 +194,17 @@
               (audit 'enrollment_pop_invalid agent-id pubkey)
               (tuple 'error 'POP_INVALID 'proof_of_possession_failed))
             ('true
-              (register-and-ack k agent-id pubkey rotation))))))))
+              (register-and-ack k agent-id pubkey rotation capabilities))))))))
 
-(defun register-and-ack (k agent-id pubkey rotation)
+(defun register-and-ack (k agent-id pubkey rotation capabilities)
   (let* ((now      (cbcl-auth-shell-clock:now-unix))
-         ;; Carry the rotation bit through to the registry so re-enrol
-         ;; of an existing agent_id is accepted (REQ-011).
-         (metadata (map 'enrolled_at now 'rotation rotation)))
+         ;; Pass the issued rotation flag AND capabilities through to the
+         ;; registry. rotation lets re-enrol of an existing agent_id
+         ;; succeed (REQ-011); capabilities lets bootstrap-admin actually
+         ;; create new admins via the public enrollment path (REQ-013).
+         (metadata (map 'enrolled_at  now
+                        'rotation     rotation
+                        'capabilities capabilities)))
     (case (cbcl-auth-shell-registry:register agent-id pubkey metadata)
       ((tuple 'error reason)
         (tuple 'error 'REGISTRATION_FAILED reason))

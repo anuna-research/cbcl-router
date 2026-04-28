@@ -52,23 +52,42 @@
 
 ;;; -------------------------------------------------------------------------
 ;;; POST /admin/v1/mnemonic
-;;; Body: {"agent_id": "...", "ttl_seconds": 3600, "rotation": false}
+;;; Body: {"agent_id": "...", "ttl_seconds": 3600,
+;;;        "rotation": false, "capabilities": ["agent"|"admin"|...]}
 ;;; -------------------------------------------------------------------------
 
 (defun handle-issue-mnemonic (req admin-id)
   (case (read-json-body req)
     ((tuple 'error e req2) (reply-json req2 400 (map 'error e)))
     ((tuple 'ok body req2)
-      (let ((agent-id (maps:get #"agent_id"    body 'undefined))
-            (ttl      (maps:get #"ttl_seconds" body 3600))
-            (rotation (maps:get #"rotation"    body 'false)))
+      (let ((agent-id     (maps:get #"agent_id"     body 'undefined))
+            (ttl          (maps:get #"ttl_seconds"  body 3600))
+            (rotation     (maps:get #"rotation"     body 'false))
+            ;; Default to ["agent"] (a single non-admin capability) so a
+            ;; missing field doesn't silently produce an unprivileged
+            ;; agent — but admins must explicitly pass ["admin"] to
+            ;; mint a delegated admin (REQ-013).
+            (capabilities (maps:get #"capabilities" body (list #"agent"))))
         (cond
           ((=:= agent-id 'undefined)
             (reply-json req2 400 (map 'error #"MISSING_AGENT_ID")))
           ('true
-            (do-issue-mnemonic req2 admin-id agent-id ttl rotation)))))))
+            (do-issue-mnemonic req2 admin-id agent-id ttl rotation
+                               (caps->atoms capabilities))))))))
 
-(defun do-issue-mnemonic (req admin-id agent-id ttl rotation)
+;;; Convert ["admin", "agent"] (binary list from JSON) into the atom list
+;;; the registry expects. Unknown capability names pass through as binaries
+;;; so policy checks fail closed rather than silently elevating.
+(defun caps->atoms (caps)
+  (lists:map
+    (lambda (c)
+      (case c
+        (#"admin" 'admin)
+        (#"agent" 'agent)
+        (other    other)))
+    caps))
+
+(defun do-issue-mnemonic (req admin-id agent-id ttl rotation capabilities)
   ;; Per-admin rate limit (NFR-005 / spec issue_mnemonic gate).
   ;; Must early-return on a hit; the rate-limiter exposes both
   ;; {error, rate_limited} and {error, {cooldown, _}}.
@@ -79,14 +98,20 @@
     (`#(error #(cooldown ,_))
       (reply-json req 429 (map 'error #"RATE_LIMITED" 'reason #"cooldown")))
     (_
-      (do-issue-mnemonic-after-rate-check req admin-id agent-id ttl rotation))))
+      (do-issue-mnemonic-after-rate-check
+        req admin-id agent-id ttl rotation capabilities))))
 
-(defun do-issue-mnemonic-after-rate-check (req admin-id agent-id ttl rotation)
-  (let ((opts (map 'rotation rotation 'issuer_admin_id admin-id)))
+(defun do-issue-mnemonic-after-rate-check (req admin-id agent-id ttl rotation capabilities)
+  (let ((opts (map 'rotation        rotation
+                   'issuer_admin_id admin-id
+                   'capabilities    capabilities)))
     (case (cbcl-auth-shell-mnemonic-store:issue agent-id ttl opts)
       ((tuple 'ok phrase)
         (audit-append 'mnemonic_issued
-          (map 'agent_id agent-id 'admin_id admin-id 'rotation rotation))
+          (map 'agent_id     agent-id
+               'admin_id     admin-id
+               'rotation     rotation
+               'capabilities capabilities))
         (reply-json req 200
           (map 'mnemonic    (lists:map (lambda (w) (list_to_binary w)) phrase)
                'agent_id    agent-id
