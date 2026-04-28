@@ -21,13 +21,20 @@
 ;;; -----------------------------------------------------------------------
 
 (defun ensure-started ()
-  (case (erlang:whereis 'cbcl-auth-shell-rate-limiter)
-    ('undefined (cbcl-auth-shell-rate-limiter:start_link))
-    (_ 'ok)))
+  (lists:foreach
+    (lambda (mod)
+      (case (erlang:whereis mod)
+        ('undefined (apply mod 'start_link '()))
+        (_ 'ok)))
+    '(cbcl-auth-shell-server-secret
+      cbcl-auth-shell-mnemonic-store
+      cbcl-auth-shell-rate-limiter
+      cbcl-auth-shell-audit-log)))
 
 (defun fresh ()
   (ensure-started)
-  (catch (cbcl-auth-shell-rate-limiter:reset_all)))
+  (catch (cbcl-auth-shell-rate-limiter:reset_all))
+  (catch (cbcl-auth-shell-mnemonic-store:flush)))
 
 ;;; A bogus spake2_init frame — the enrollment FSM will reject it on
 ;;; mnemonic validation, but only after the rate-limit pre-check passes.

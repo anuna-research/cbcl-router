@@ -96,21 +96,19 @@
         (id (rate-limit-check 'enroll_fail id))))))
 
 (defun rate-limit-check (scope key)
-  ;; check_and_bump increments unconditionally; we want a non-mutating
-  ;; check at this stage so genuine successful enrollments don't burn
-  ;; budget. The current limiter API doesn't expose a peek, so reuse
-  ;; check_and_bump for now and accept that successful flows count too —
-  ;; the budgets are sized to absorb that (5 failed / 10 min per agent;
-  ;; 100/min system-wide).
-  (case (catch (cbcl-auth-shell-rate-limiter:check_and_bump scope key))
+  ;; Non-mutating peek so successful enrollment frames don't burn budget.
+  ;; Each happy enrollment uses 3 client frames; with check_and_bump in
+  ;; the precheck a legitimate second rotation within the 10-min window
+  ;; would be rejected at the 6th total frame even though the agent has
+  ;; had zero failures.
+  (case (catch (cbcl-auth-shell-rate-limiter:peek scope key))
     (`#(error rate_limited)             (tuple 'error 'rate_limited))
     (`#(error #(cooldown ,_))           (tuple 'error 'cooldown))
     (_                                  'ok)))
 
-;;; Bump on every failed handshake. The pre-check above already bumped
-;;; once for this frame; bumping again on failure makes a single failed
-;;; SPAKE2 round count for two against the budget, which is the correct
-;;; weight (a partial failure is more informative than a partial success).
+;;; Bump only when the handshake actually fails. This is what the
+;;; enroll_fail and system_enroll_fail scopes are sized for — failures
+;;; per window, not total frames.
 (defun rate-limit-bump-fail (agent-id)
   (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'system_enroll_fail #"system"))
   (case agent-id
