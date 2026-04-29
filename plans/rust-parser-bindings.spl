@@ -1,0 +1,651 @@
+; =============================================================================
+; SPEC-008 — Rust Parser Adoption: Replace LFE Parser with cbcl-erl NIF
+;
+; This plan implements specs/SPEC-008-rust-parser-bindings.md against the
+; cbcl-erl crate now available in the cbcl-rs workspace at HEAD
+; 5bf1ae8546eb91c9c693e129468de2419f670536.
+;
+; cbcl-erl exposes: parse_message/1, parse_message_lax/1, verify_dialect/1,
+; versions/0. BEAM module name: cbcl_erl. Build artefact:
+; libcbcl_erl.{so,dylib}; on macOS the .dylib must be copied/symlinked to .so
+; (rustler's load_nif always appends .so). The crate ships a helper script at
+; cbcl-rs/crates/cbcl-erl/scripts/install-mac-nif.sh.
+;
+; Sequencing follows REQ-001..006 + the supporting NFR/CON/OBS items from the
+; spec. Single-implementer plan (no second agent on review path); SPEC-009 is
+; effectively `approved` because cbcl-erl v0.1.0 has shipped upstream
+; (cbcl-rs commit ea53b9d, merged via PR #5).
+; =============================================================================
+
+(meta plan
+  (id "SPEC-008-rust-parser-bindings")
+  (title "Rust Parser Adoption — cbcl-erl NIF Swap")
+  (version "1.0.0")
+  (status "active")
+  (created "2026-04-29")
+  (author "agent:claude")
+  (spec "SPEC-008")
+  (description
+    "USDD Phase 3 implementation of SPEC-008. Pins cbcl-rs at a specific SHA,
+     wires a rebar3 pre-compile hook to cargo-build the cbcl-erl crate and
+     install libcbcl_erl into priv/, adds a cbcl_erl Erlang loader module,
+     rewrites cbcl-parser.lfe as a feature-flagged facade (parser_backend =
+     nif | lfe | both), repurposes cbcl-vector-diff.lfe as a router-side
+     conformance gate, adds OBS-001..003 telemetry, and ships the cutover
+     with parser_backend=lfe default for one release. LFE parser removal
+     (REQ-006) is deliberately not part of this plan — that is a tombstone
+     commit issued ≥14 days after production cutover."))
+
+; --- AGENTS ---
+(given agent-claude-available)
+
+; =============================================================================
+; TASKS
+; =============================================================================
+
+; --- 1. Foundation: pinning + build wiring ---
+(given task-pin-cbcl-rs-sha)
+(given task-build-script)
+(given task-rebar3-hook)
+(given task-dockerfile-update)
+(given task-pin-agreement-check)
+
+; --- 2. Erlang loader + LFE facade ---
+(given task-cbcl-erl-loader-module)
+(given task-feature-flag-config)
+(given task-lfe-facade-rewrite)
+
+; --- 3. Observability ---
+(given task-telemetry-counters)
+(given task-telemetry-histogram)
+(given task-boot-log)
+
+; --- 4. Test surface ---
+(given task-vector-diff-repurpose)
+(given task-handler-tests-pass)
+(given task-build-test-darwin-linux)
+
+; --- 5. Integration ---
+(given task-end-to-end-smoke)
+
+; =============================================================================
+; TASK METADATA
+; =============================================================================
+
+(meta task-pin-cbcl-rs-sha
+  (description
+    "Create cbcl-rs.sha at the router repo root containing the 40-character
+     SHA-1 hex of cbcl-rs HEAD (5bf1ae8546eb91c9c693e129468de2419f670536).
+     This is the single source of truth for the pinned revision; the
+     Dockerfile and CI clone cbcl-rs at this SHA.")
+  (acceptance "cbcl-rs.sha exists at repo root with the 40-char SHA + newline."))
+
+(meta task-build-script
+  (description
+    "Add scripts/build-cbcl-erl.sh that: (a) reads cbcl-rs.sha, (b) locates a
+     usable cbcl-rs source tree (sibling ../cbcl-rs in dev, or shallow clone
+     at the pinned SHA in CI/Docker), (c) runs `cargo build -p cbcl-erl
+     --release`, (d) copies the resulting libcbcl_erl.{so,dylib} into
+     apps/cbcl_router/priv/, (e) on macOS additionally symlinks/copies
+     libcbcl_erl.dylib → libcbcl_erl.so so erlang:load_nif's auto-appended
+     .so suffix resolves correctly. Script SHALL fail loudly if cargo or
+     cbcl-rs are unavailable.")
+  (acceptance
+    "scripts/build-cbcl-erl.sh exists, is executable, succeeds in dev with
+     ../cbcl-rs present, and emits priv/libcbcl_erl.so on Linux + macOS."))
+
+(meta task-rebar3-hook
+  (description
+    "Add a pre_compile hook to rebar.config that invokes
+     scripts/build-cbcl-erl.sh. Must run before lfe compilation so the LFE
+     facade can refer to the cbcl_erl module without warnings, and must not
+     re-run cargo when no Rust source has changed (cargo's incremental
+     cache handles this naturally — the script is cheap to invoke).")
+  (acceptance
+    "rebar3 compile invokes the build script. Clean compile produces
+     priv/libcbcl_erl.so. Incremental compile is unaffected when no Rust
+     source has changed."))
+
+(meta task-dockerfile-update
+  (description
+    "Update Dockerfile builder stage to: (a) install Rust toolchain via
+     rustup (matching cbcl-rs/rust-toolchain.toml), (b) clone cbcl-rs at the
+     SHA from cbcl-rs.sha into a build-time location, (c) ensure
+     scripts/build-cbcl-erl.sh resolves the clone via an env var (e.g.
+     CBCL_RS_PATH), (d) keep image-size delta ≤ 12 MB by stripping the
+     compiled .so and not retaining the Rust toolchain or cbcl-rs source in
+     the runtime stage.")
+  (acceptance
+    "docker build succeeds. Runtime image contains only the stripped .so
+     under /app/lib/<release>/priv. Size delta vs pre-NIF baseline ≤ 12 MB."))
+
+(meta task-pin-agreement-check
+  (description
+    "Add a CI check (script + GitHub Actions step or equivalent) that fails
+     the build if the SHA referenced in the Dockerfile diverges from
+     cbcl-rs.sha. Implements REQ-004's enforcement clause.")
+  (acceptance
+    "CI fails on a deliberate SHA mismatch. CI passes when the SHAs agree."))
+
+(meta task-cbcl-erl-loader-module
+  (description
+    "Create apps/cbcl_router/src/cbcl_erl.erl as the Erlang loader module
+     for the rustler-emitted NIF. The module SHALL declare an on_load init
+     that calls erlang:load_nif(filename:join([code:priv_dir(cbcl_router),
+     \"libcbcl_erl\"]), 0). It SHALL stub-export parse_message/1,
+     parse_message_lax/1, verify_dialect/1, versions/0 with
+     erlang:nif_error(nif_not_loaded) bodies (per rustler conventions). The
+     module SHALL be the canonical entry point for all NIF calls — the LFE
+     facade calls cbcl_erl:*, never erlang:load_nif directly.")
+  (acceptance
+    "cbcl_erl module loads at boot. cbcl_erl:versions/0 returns a map with
+     cbcl_rs_git_revision, cbcl_core_version, cbcl_erl_version keys."))
+
+(meta task-feature-flag-config
+  (description
+    "Add parser_backend to config/sys.config under the cbcl_router key.
+     Accept atoms nif | lfe | both. Default to lfe per REQ-003 (one release
+     of soak time before the flag flips). Document the env var override
+     (CBCL_PARSER_BACKEND) in the config comments so operators can flip
+     without redeploying.")
+  (acceptance
+    "application:get_env(cbcl_router, parser_backend) returns 'lfe by
+     default. sys.config supports override via env var."))
+
+(meta task-lfe-facade-rewrite
+  (description
+    "Rewrite apps/cbcl_router/src/cbcl-parser.lfe as a feature-flagged
+     facade. Public exports (parse-message/1, parse-message-lax/1, parse/1,
+     to-canonical/1) MUST keep their signatures unchanged. Internal
+     dispatch reads parser_backend at call time (cheap — application:
+     get_env is ~100ns) and routes to either the existing LFE
+     implementation, the cbcl_erl NIF, or both. Under 'both, run both,
+     emit cbcl_router_parse_disagree_total on output mismatch, and return
+     the LFE result (the conservative choice during soak). The existing
+     LFE parsing functions are renamed with a -lfe suffix and remain in
+     the module; deletion is REQ-006 and out of scope here. Translation
+     between cbcl_erl's Erlang map representation and the LFE facade's
+     tuple representation lives in this module.")
+  (acceptance
+    "All call sites in cbcl-ingress-handler.lfe, cbcl-agent-ws.lfe,
+     cbcl-dispatcher.lfe compile and run unchanged; existing handler
+     tests pass with parser_backend=lfe (default) and parser_backend=nif."))
+
+(meta task-telemetry-counters
+  (description
+    "Implement OBS-001: cbcl_router_parse_total{backend, outcome} counter
+     and cbcl_router_parse_disagree_total counter. Increment from the LFE
+     facade per call. Use the existing prometheus integration (already
+     present in deps from SPEC-007 work).")
+  (acceptance
+    "/metrics exposes both counters with the documented label set.
+     Manual curl shows nonzero values after a few requests."))
+
+(meta task-telemetry-histogram
+  (description
+    "Implement OBS-002: cbcl_router_parse_duration_seconds{backend}
+     histogram with buckets at 10us, 50us, 100us, 500us, 1ms, 5ms, 25ms,
+     100ms (covers the expected production message-size distribution).
+     Measured around the actual parse call in the LFE facade.")
+  (acceptance
+    "/metrics exposes the histogram. Buckets populate under load."))
+
+(meta task-boot-log
+  (description
+    "Implement OBS-003: a boot-time info-level log line recording
+     cbcl_erl:versions/0 output (cbcl-rs SHA, cbcl-core version,
+     cbcl-erl version) and the SHA-256 of the loaded libcbcl_erl binary.
+     Emit from the cbcl-router-app start callback after the NIF loads.")
+  (acceptance
+    "Boot log shows: 'cbcl_erl loaded' with all four fields. Line is
+     absent if parser_backend=lfe and the NIF was not loaded."))
+
+(meta task-vector-diff-repurpose
+  (description
+    "Reconfigure cbcl-vector-diff.lfe so its primary mode compares the
+     cbcl_erl NIF output against the canonical JSON vectors in
+     ../cbcl-rs/test-vectors/ — not against the LFE parser. The legacy
+     LFE-vs-cbcl-rs path stays available behind a flag for diagnostic use
+     during the soak window. Mode selection by command-line arg or env
+     var. Run the harness in CI on every change to cbcl-rs.sha or to the
+     LFE facade.")
+  (acceptance
+    "Harness runs and passes against the current test-vector corpus with
+     the NIF backend. CI step exercises it on relevant file changes."))
+
+(meta task-handler-tests-pass
+  (description
+    "Run the existing eunit/proper test suite under both parser_backend=lfe
+     and parser_backend=nif; fix any tests that have hard-coded reasons
+     for the lfe backend (most should be backend-agnostic). Add a new test
+     file (or extend an existing one) that explicitly exercises the
+     facade dispatcher: nif/lfe/both modes, the disagreement counter
+     under 'both, and the env-var override.")
+  (acceptance
+    "rebar3 eunit passes with parser_backend=lfe and again with
+     parser_backend=nif. New dispatcher tests cover all three modes."))
+
+(meta task-build-test-darwin-linux
+  (description
+    "Verify the build script + rebar3 hook produce a working
+     priv/libcbcl_erl.so on (a) macOS arm64 (developer machine) and (b)
+     Linux x86_64 inside the Dockerfile builder stage. Add a minimal
+     smoke check to CI that runs `code:priv_dir(cbcl_router)` then
+     erlang:load_nif and cbcl_erl:versions/0 in a one-shot escript.")
+  (acceptance
+    "CI matrix passes on linux-x86_64. Local macOS arm64 build verified
+     by hand."))
+
+(meta task-end-to-end-smoke
+  (description
+    "End-to-end sanity check: start the router with parser_backend=nif,
+     POST a CBCL message to the ingress endpoint with a valid auth
+     header, assert 202 + receipt, hit /metrics and assert the NIF
+     counters incremented. Document the rollback procedure (env var
+     override → redeploy) in docs/ as part of Open Question 5.")
+  (acceptance
+    "End-to-end test passes. docs/parser-rollback.md exists and is
+     linked from SPEC-008 Open Question 5."))
+
+; =============================================================================
+; READINESS RULES
+; Foundation tasks (pin + build script) start with no prereqs.
+; rebar3 hook needs the build script. Loader needs the hook. Facade needs
+; the loader and the feature flag. Tests + telemetry need the facade.
+; =============================================================================
+
+(normally r-ready-pin-cbcl-rs-sha
+  task-pin-cbcl-rs-sha
+  ready-pin-cbcl-rs-sha)
+
+(normally r-ready-build-script
+  task-build-script
+  ready-build-script)
+
+(normally r-ready-rebar3-hook
+  (and task-rebar3-hook completed-build-script)
+  ready-rebar3-hook)
+
+(normally r-ready-dockerfile-update
+  (and task-dockerfile-update completed-build-script)
+  ready-dockerfile-update)
+
+(normally r-ready-pin-agreement-check
+  (and task-pin-agreement-check
+       completed-pin-cbcl-rs-sha
+       completed-dockerfile-update)
+  ready-pin-agreement-check)
+
+(normally r-ready-cbcl-erl-loader-module
+  (and task-cbcl-erl-loader-module completed-rebar3-hook)
+  ready-cbcl-erl-loader-module)
+
+(normally r-ready-feature-flag-config
+  task-feature-flag-config
+  ready-feature-flag-config)
+
+(normally r-ready-lfe-facade-rewrite
+  (and task-lfe-facade-rewrite
+       completed-cbcl-erl-loader-module
+       completed-feature-flag-config)
+  ready-lfe-facade-rewrite)
+
+(normally r-ready-telemetry-counters
+  (and task-telemetry-counters completed-lfe-facade-rewrite)
+  ready-telemetry-counters)
+
+(normally r-ready-telemetry-histogram
+  (and task-telemetry-histogram completed-lfe-facade-rewrite)
+  ready-telemetry-histogram)
+
+(normally r-ready-boot-log
+  (and task-boot-log completed-cbcl-erl-loader-module)
+  ready-boot-log)
+
+(normally r-ready-vector-diff-repurpose
+  (and task-vector-diff-repurpose completed-cbcl-erl-loader-module)
+  ready-vector-diff-repurpose)
+
+(normally r-ready-handler-tests-pass
+  (and task-handler-tests-pass completed-lfe-facade-rewrite)
+  ready-handler-tests-pass)
+
+(normally r-ready-build-test-darwin-linux
+  (and task-build-test-darwin-linux completed-rebar3-hook)
+  ready-build-test-darwin-linux)
+
+(normally r-ready-end-to-end-smoke
+  (and task-end-to-end-smoke
+       completed-lfe-facade-rewrite
+       completed-telemetry-counters
+       completed-handler-tests-pass)
+  ready-end-to-end-smoke)
+
+; =============================================================================
+; ASSIGNMENT RULES — single agent (claude) for everything
+; =============================================================================
+
+(normally r-assign-pin-cbcl-rs-sha
+  (and ready-pin-cbcl-rs-sha agent-claude-available)
+  assign-to-pin-cbcl-rs-sha-claude)
+
+(normally r-assign-build-script
+  (and ready-build-script agent-claude-available)
+  assign-to-build-script-claude)
+
+(normally r-assign-rebar3-hook
+  (and ready-rebar3-hook agent-claude-available)
+  assign-to-rebar3-hook-claude)
+
+(normally r-assign-dockerfile-update
+  (and ready-dockerfile-update agent-claude-available)
+  assign-to-dockerfile-update-claude)
+
+(normally r-assign-pin-agreement-check
+  (and ready-pin-agreement-check agent-claude-available)
+  assign-to-pin-agreement-check-claude)
+
+(normally r-assign-cbcl-erl-loader-module
+  (and ready-cbcl-erl-loader-module agent-claude-available)
+  assign-to-cbcl-erl-loader-module-claude)
+
+(normally r-assign-feature-flag-config
+  (and ready-feature-flag-config agent-claude-available)
+  assign-to-feature-flag-config-claude)
+
+(normally r-assign-lfe-facade-rewrite
+  (and ready-lfe-facade-rewrite agent-claude-available)
+  assign-to-lfe-facade-rewrite-claude)
+
+(normally r-assign-telemetry-counters
+  (and ready-telemetry-counters agent-claude-available)
+  assign-to-telemetry-counters-claude)
+
+(normally r-assign-telemetry-histogram
+  (and ready-telemetry-histogram agent-claude-available)
+  assign-to-telemetry-histogram-claude)
+
+(normally r-assign-boot-log
+  (and ready-boot-log agent-claude-available)
+  assign-to-boot-log-claude)
+
+(normally r-assign-vector-diff-repurpose
+  (and ready-vector-diff-repurpose agent-claude-available)
+  assign-to-vector-diff-repurpose-claude)
+
+(normally r-assign-handler-tests-pass
+  (and ready-handler-tests-pass agent-claude-available)
+  assign-to-handler-tests-pass-claude)
+
+(normally r-assign-build-test-darwin-linux
+  (and ready-build-test-darwin-linux agent-claude-available)
+  assign-to-build-test-darwin-linux-claude)
+
+(normally r-assign-end-to-end-smoke
+  (and ready-end-to-end-smoke agent-claude-available)
+  assign-to-end-to-end-smoke-claude)
+
+(claims agent:claude
+  :at "2026-04-29T06:16:10Z"
+  (given claim-v1-pin-cbcl-rs-sha)
+  (normally r-cl-state-v1-pin-cbcl-rs-sha claim-v1-pin-cbcl-rs-sha state-claimed-v1-pin-cbcl-rs-sha)
+  (normally r-cl-chain-v1-pin-cbcl-rs-sha state-claimed-v1-pin-cbcl-rs-sha claimed-pin-cbcl-rs-sha)
+)
+
+;; Propagation rules: failures in 'pin-cbcl-rs-sha' block downstream tasks
+(normally r-propagate-pin-agreement-check-from-pin-cbcl-rs-sha-failed failed-pin-cbcl-rs-sha upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-pin-cbcl-rs-sha-permanently-failed permanently-failed-pin-cbcl-rs-sha upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-pin-cbcl-rs-sha-stale-v1 stale-v1-pin-cbcl-rs-sha upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-pin-cbcl-rs-sha-timeout-v1 timeout-v1-pin-cbcl-rs-sha upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-pin-cbcl-rs-sha-blocked upstream-blocked-pin-cbcl-rs-sha upstream-blocked-pin-agreement-check)
+
+(claims agent:claude
+  :at "2026-04-29T06:16:13Z"
+  (given completed-pin-cbcl-rs-sha))
+
+(claims agent:claude
+  :at "2026-04-29T06:16:20Z"
+  (given claim-v1-build-script)
+  (normally r-cl-state-v1-build-script claim-v1-build-script state-claimed-v1-build-script)
+  (normally r-cl-chain-v1-build-script state-claimed-v1-build-script claimed-build-script)
+)
+
+;; Propagation rules: failures in 'build-script' block downstream tasks
+(normally r-propagate-dockerfile-update-from-build-script-failed failed-build-script upstream-blocked-dockerfile-update)
+(normally r-propagate-dockerfile-update-from-build-script-permanently-failed permanently-failed-build-script upstream-blocked-dockerfile-update)
+(normally r-propagate-dockerfile-update-from-build-script-stale-v1 stale-v1-build-script upstream-blocked-dockerfile-update)
+(normally r-propagate-dockerfile-update-from-build-script-timeout-v1 timeout-v1-build-script upstream-blocked-dockerfile-update)
+(normally r-propagate-dockerfile-update-from-build-script-blocked upstream-blocked-build-script upstream-blocked-dockerfile-update)
+(normally r-propagate-rebar3-hook-from-build-script-failed failed-build-script upstream-blocked-rebar3-hook)
+(normally r-propagate-rebar3-hook-from-build-script-permanently-failed permanently-failed-build-script upstream-blocked-rebar3-hook)
+(normally r-propagate-rebar3-hook-from-build-script-stale-v1 stale-v1-build-script upstream-blocked-rebar3-hook)
+(normally r-propagate-rebar3-hook-from-build-script-timeout-v1 timeout-v1-build-script upstream-blocked-rebar3-hook)
+(normally r-propagate-rebar3-hook-from-build-script-blocked upstream-blocked-build-script upstream-blocked-rebar3-hook)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-blocked upstream-blocked-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-build-test-darwin-linux-from-rebar3-hook-blocked upstream-blocked-rebar3-hook upstream-blocked-build-test-darwin-linux)
+(normally r-propagate-cbcl-erl-loader-module-from-rebar3-hook-blocked upstream-blocked-rebar3-hook upstream-blocked-cbcl-erl-loader-module)
+(normally r-propagate-boot-log-from-cbcl-erl-loader-module-blocked upstream-blocked-cbcl-erl-loader-module upstream-blocked-boot-log)
+(normally r-propagate-lfe-facade-rewrite-from-cbcl-erl-loader-module-blocked upstream-blocked-cbcl-erl-loader-module upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-vector-diff-repurpose-from-cbcl-erl-loader-module-blocked upstream-blocked-cbcl-erl-loader-module upstream-blocked-vector-diff-repurpose)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-blocked upstream-blocked-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-blocked upstream-blocked-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-blocked upstream-blocked-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-blocked upstream-blocked-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-blocked upstream-blocked-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-blocked upstream-blocked-telemetry-counters upstream-blocked-end-to-end-smoke)
+
+(claims agent:claude
+  :at "2026-04-29T06:17:14Z"
+  (given completed-build-script))
+
+(claims agent:claude
+  :at "2026-04-29T06:17:29Z"
+  (given claim-v1-rebar3-hook)
+  (normally r-cl-state-v1-rebar3-hook claim-v1-rebar3-hook state-claimed-v1-rebar3-hook)
+  (normally r-cl-chain-v1-rebar3-hook state-claimed-v1-rebar3-hook claimed-rebar3-hook)
+)
+
+;; Propagation rules: failures in 'rebar3-hook' block downstream tasks
+(normally r-propagate-build-test-darwin-linux-from-rebar3-hook-failed failed-rebar3-hook upstream-blocked-build-test-darwin-linux)
+(normally r-propagate-build-test-darwin-linux-from-rebar3-hook-permanently-failed permanently-failed-rebar3-hook upstream-blocked-build-test-darwin-linux)
+(normally r-propagate-build-test-darwin-linux-from-rebar3-hook-stale-v1 stale-v1-rebar3-hook upstream-blocked-build-test-darwin-linux)
+(normally r-propagate-build-test-darwin-linux-from-rebar3-hook-timeout-v1 timeout-v1-rebar3-hook upstream-blocked-build-test-darwin-linux)
+(normally r-propagate-cbcl-erl-loader-module-from-rebar3-hook-failed failed-rebar3-hook upstream-blocked-cbcl-erl-loader-module)
+(normally r-propagate-cbcl-erl-loader-module-from-rebar3-hook-permanently-failed permanently-failed-rebar3-hook upstream-blocked-cbcl-erl-loader-module)
+(normally r-propagate-cbcl-erl-loader-module-from-rebar3-hook-stale-v1 stale-v1-rebar3-hook upstream-blocked-cbcl-erl-loader-module)
+(normally r-propagate-cbcl-erl-loader-module-from-rebar3-hook-timeout-v1 timeout-v1-rebar3-hook upstream-blocked-cbcl-erl-loader-module)
+
+(claims agent:claude
+  :at "2026-04-29T06:17:53Z"
+  (given completed-rebar3-hook))
+
+(claims agent:claude
+  :at "2026-04-29T06:18:04Z"
+  (given claim-v1-cbcl-erl-loader-module)
+  (normally r-cl-state-v1-cbcl-erl-loader-module claim-v1-cbcl-erl-loader-module state-claimed-v1-cbcl-erl-loader-module)
+  (normally r-cl-chain-v1-cbcl-erl-loader-module state-claimed-v1-cbcl-erl-loader-module claimed-cbcl-erl-loader-module)
+)
+
+;; Propagation rules: failures in 'cbcl-erl-loader-module' block downstream tasks
+(normally r-propagate-boot-log-from-cbcl-erl-loader-module-failed failed-cbcl-erl-loader-module upstream-blocked-boot-log)
+(normally r-propagate-boot-log-from-cbcl-erl-loader-module-permanently-failed permanently-failed-cbcl-erl-loader-module upstream-blocked-boot-log)
+(normally r-propagate-boot-log-from-cbcl-erl-loader-module-stale-v1 stale-v1-cbcl-erl-loader-module upstream-blocked-boot-log)
+(normally r-propagate-boot-log-from-cbcl-erl-loader-module-timeout-v1 timeout-v1-cbcl-erl-loader-module upstream-blocked-boot-log)
+(normally r-propagate-lfe-facade-rewrite-from-cbcl-erl-loader-module-failed failed-cbcl-erl-loader-module upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-cbcl-erl-loader-module-permanently-failed permanently-failed-cbcl-erl-loader-module upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-cbcl-erl-loader-module-stale-v1 stale-v1-cbcl-erl-loader-module upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-cbcl-erl-loader-module-timeout-v1 timeout-v1-cbcl-erl-loader-module upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-vector-diff-repurpose-from-cbcl-erl-loader-module-failed failed-cbcl-erl-loader-module upstream-blocked-vector-diff-repurpose)
+(normally r-propagate-vector-diff-repurpose-from-cbcl-erl-loader-module-permanently-failed permanently-failed-cbcl-erl-loader-module upstream-blocked-vector-diff-repurpose)
+(normally r-propagate-vector-diff-repurpose-from-cbcl-erl-loader-module-stale-v1 stale-v1-cbcl-erl-loader-module upstream-blocked-vector-diff-repurpose)
+(normally r-propagate-vector-diff-repurpose-from-cbcl-erl-loader-module-timeout-v1 timeout-v1-cbcl-erl-loader-module upstream-blocked-vector-diff-repurpose)
+
+(claims agent:claude
+  :at "2026-04-29T06:18:57Z"
+  (given completed-cbcl-erl-loader-module))
+
+(claims agent:claude
+  :at "2026-04-29T06:18:57Z"
+  (given claim-v1-feature-flag-config)
+  (normally r-cl-state-v1-feature-flag-config claim-v1-feature-flag-config state-claimed-v1-feature-flag-config)
+  (normally r-cl-chain-v1-feature-flag-config state-claimed-v1-feature-flag-config claimed-feature-flag-config)
+)
+
+;; Propagation rules: failures in 'feature-flag-config' block downstream tasks
+(normally r-propagate-lfe-facade-rewrite-from-feature-flag-config-failed failed-feature-flag-config upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-feature-flag-config-permanently-failed permanently-failed-feature-flag-config upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-feature-flag-config-stale-v1 stale-v1-feature-flag-config upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-feature-flag-config-timeout-v1 timeout-v1-feature-flag-config upstream-blocked-lfe-facade-rewrite)
+(normally r-propagate-lfe-facade-rewrite-from-feature-flag-config-blocked upstream-blocked-feature-flag-config upstream-blocked-lfe-facade-rewrite)
+
+(claims agent:claude
+  :at "2026-04-29T06:20:03Z"
+  (given completed-feature-flag-config))
+
+(claims agent:claude
+  :at "2026-04-29T06:20:30Z"
+  (given claim-v1-lfe-facade-rewrite)
+  (normally r-cl-state-v1-lfe-facade-rewrite claim-v1-lfe-facade-rewrite state-claimed-v1-lfe-facade-rewrite)
+  (normally r-cl-chain-v1-lfe-facade-rewrite state-claimed-v1-lfe-facade-rewrite claimed-lfe-facade-rewrite)
+)
+
+;; Propagation rules: failures in 'lfe-facade-rewrite' block downstream tasks
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+
+(claims agent:claude
+  :at "2026-04-29T06:25:17Z"
+  (given completed-lfe-facade-rewrite))
+
+(claims agent:claude
+  :at "2026-04-29T06:25:54Z"
+  (given claim-v1-telemetry-counters)
+  (normally r-cl-state-v1-telemetry-counters claim-v1-telemetry-counters state-claimed-v1-telemetry-counters)
+  (normally r-cl-chain-v1-telemetry-counters state-claimed-v1-telemetry-counters claimed-telemetry-counters)
+)
+
+;; Propagation rules: failures in 'telemetry-counters' block downstream tasks
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-failed failed-telemetry-counters upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-permanently-failed permanently-failed-telemetry-counters upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-stale-v1 stale-v1-telemetry-counters upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-timeout-v1 timeout-v1-telemetry-counters upstream-blocked-end-to-end-smoke)
+
+(claims agent:claude
+  :at "2026-04-29T06:27:49Z"
+  (given completed-telemetry-counters))
+
+(claims agent:claude
+  :at "2026-04-29T06:27:49Z"
+  (given claim-v1-telemetry-histogram)
+  (normally r-cl-state-v1-telemetry-histogram claim-v1-telemetry-histogram state-claimed-v1-telemetry-histogram)
+  (normally r-cl-chain-v1-telemetry-histogram state-claimed-v1-telemetry-histogram claimed-telemetry-histogram)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:27:49Z"
+  (given completed-telemetry-histogram))
+
+(claims agent:claude
+  :at "2026-04-29T06:27:56Z"
+  (given claim-v1-boot-log)
+  (normally r-cl-state-v1-boot-log claim-v1-boot-log state-claimed-v1-boot-log)
+  (normally r-cl-chain-v1-boot-log state-claimed-v1-boot-log claimed-boot-log)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:28:24Z"
+  (given completed-boot-log))
+
+(claims agent:claude
+  :at "2026-04-29T06:28:51Z"
+  (given claim-v1-handler-tests-pass)
+  (normally r-cl-state-v1-handler-tests-pass claim-v1-handler-tests-pass state-claimed-v1-handler-tests-pass)
+  (normally r-cl-chain-v1-handler-tests-pass state-claimed-v1-handler-tests-pass claimed-handler-tests-pass)
+)
+
+;; Propagation rules: failures in 'handler-tests-pass' block downstream tasks
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-failed failed-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-permanently-failed permanently-failed-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-stale-v1 stale-v1-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-timeout-v1 timeout-v1-handler-tests-pass upstream-blocked-end-to-end-smoke)
+
+(claims agent:claude
+  :at "2026-04-29T06:30:01Z"
+  (given completed-handler-tests-pass))
+
+(claims agent:claude
+  :at "2026-04-29T06:30:24Z"
+  (given claim-v1-dockerfile-update)
+  (normally r-cl-state-v1-dockerfile-update claim-v1-dockerfile-update state-claimed-v1-dockerfile-update)
+  (normally r-cl-chain-v1-dockerfile-update state-claimed-v1-dockerfile-update claimed-dockerfile-update)
+)
+
+;; Propagation rules: failures in 'dockerfile-update' block downstream tasks
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-failed failed-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-permanently-failed permanently-failed-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-stale-v1 stale-v1-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-timeout-v1 timeout-v1-dockerfile-update upstream-blocked-pin-agreement-check)
+
+(claims agent:claude
+  :at "2026-04-29T06:31:59Z"
+  (given completed-dockerfile-update))
+
+(claims agent:claude
+  :at "2026-04-29T06:31:59Z"
+  (given claim-v1-pin-agreement-check)
+  (normally r-cl-state-v1-pin-agreement-check claim-v1-pin-agreement-check state-claimed-v1-pin-agreement-check)
+  (normally r-cl-chain-v1-pin-agreement-check state-claimed-v1-pin-agreement-check claimed-pin-agreement-check)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:31:59Z"
+  (given completed-pin-agreement-check))
+
+(claims agent:claude
+  :at "2026-04-29T06:32:13Z"
+  (given claim-v1-vector-diff-repurpose)
+  (normally r-cl-state-v1-vector-diff-repurpose claim-v1-vector-diff-repurpose state-claimed-v1-vector-diff-repurpose)
+  (normally r-cl-chain-v1-vector-diff-repurpose state-claimed-v1-vector-diff-repurpose claimed-vector-diff-repurpose)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:33:29Z"
+  (given completed-vector-diff-repurpose))
+
+(claims agent:claude
+  :at "2026-04-29T06:33:44Z"
+  (given claim-v1-build-test-darwin-linux)
+  (normally r-cl-state-v1-build-test-darwin-linux claim-v1-build-test-darwin-linux state-claimed-v1-build-test-darwin-linux)
+  (normally r-cl-chain-v1-build-test-darwin-linux state-claimed-v1-build-test-darwin-linux claimed-build-test-darwin-linux)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:33:44Z"
+  (given completed-build-test-darwin-linux))
+
+(claims agent:claude
+  :at "2026-04-29T06:33:44Z"
+  (given claim-v1-end-to-end-smoke)
+  (normally r-cl-state-v1-end-to-end-smoke claim-v1-end-to-end-smoke state-claimed-v1-end-to-end-smoke)
+  (normally r-cl-chain-v1-end-to-end-smoke state-claimed-v1-end-to-end-smoke claimed-end-to-end-smoke)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:34:42Z"
+  (given completed-end-to-end-smoke))

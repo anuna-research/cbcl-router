@@ -35,6 +35,18 @@
   (declare-counter   #"revocations_total"
                      #"Agents revoked (labels: actor)"
                      '(actor))
+  ;; SPEC-008 OBS-001 + OBS-002 — cbcl-erl parser telemetry. The
+  ;; previous design carried a `backend` label to distinguish the LFE
+  ;; fallback from the NIF; with the LFE parser removed (REQ-006) the
+  ;; cbcl-erl NIF is the only backend, so the label is dropped to keep
+  ;; the metric surface honest.
+  (declare-counter   #"cbcl_router_parse_total"
+                     #"CBCL parse calls by outcome (ok|error)"
+                     '(outcome))
+  (declare-histogram #"cbcl_router_parse_duration_seconds"
+                     #"CBCL parse latency (SPEC-008 NFR-001)"
+                     '()
+                     '(0.00001 0.00005 0.0001 0.0005 0.001 0.005 0.025 0.1))
   ;; Histograms
   (declare-histogram #"enrollment_duration_ms"
                      #"End-to-end enrollment handshake duration"

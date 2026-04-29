@@ -14,11 +14,36 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # SPEC-008 REQ-004: assert cbcl-rs.sha and Dockerfile pin agree
+      # before doing any expensive work. A divergence here means
+      # production and CI would build against different cbcl-rs
+      # revisions; the Dockerfile already runs a copy of this check at
+      # image-build time but failing in CI gives faster feedback.
+      - name: Verify cbcl-rs SHA pin agreement
+        run: scripts/check-cbcl-rs-pin.sh
+
       # libsodium is required by enacl and by our Ristretto255 NIF
       # (apps/cbcl_router/c_src/cbcl_ristretto.c). Without -dev, both
       # NIFs fail with `fatal error: 'sodium.h' file not found`.
       - name: Install libsodium
         run: sudo apt-get update && sudo apt-get install -y libsodium-dev pkg-config
+
+      # SPEC-008 REQ-005: rebar3 pre_compile hook calls cargo to build
+      # cbcl-erl. CI installs rustup minimal stable to match
+      # cbcl-rs/rust-toolchain.toml.
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      # SPEC-008 REQ-004: clone cbcl-rs at the pinned SHA so the
+      # rebar3 pre_compile hook (scripts/build-cbcl-erl.sh) can find
+      # it via $CBCL_RS_PATH. Strict-pin mode rejects mismatches.
+      - name: Clone cbcl-rs at pinned SHA
+        run: |
+          set -euo pipefail
+          sha="$(tr -d '[:space:]' < cbcl-rs.sha)"
+          git clone --quiet https://codeberg.org/anuna/cbcl-rs.git "$RUNNER_TEMP/cbcl-rs"
+          git -C "$RUNNER_TEMP/cbcl-rs" checkout --quiet "$sha"
+          echo "CBCL_RS_PATH=$RUNNER_TEMP/cbcl-rs" >> "$GITHUB_ENV"
 
       - name: Set up Erlang/OTP + rebar3
         uses: erlef/setup-beam@v1
@@ -47,3 +72,24 @@ jobs:
 
       - name: Run unit tests
         run: rebar3 eunit
+
+      # SPEC-008 REQ-002 / TEST-002: vector-diff harness, repurposed
+      # as a router-side conformance gate. Switches the LFE facade to
+      # parser_backend=nif and runs every JSON vector under
+      # cbcl-rs/test-vectors/messages/ through the NIF; halts non-zero
+      # on any mismatch.
+      - name: NIF parser conformance gate
+        env:
+          CBCL_VECTORS_DIR: ${{ env.CBCL_RS_PATH }}/test-vectors
+        run: |
+          erl -pa _build/default/lib/cbcl_router/ebin \
+              -pa _build/default/lib/lfe/ebin \
+              -pa _build/default/lib/jsx/ebin \
+              -pa _build/default/lib/prometheus/ebin \
+              -noshell \
+              -eval 'application:load(cbcl_router),
+                     R = ('"'"'cbcl-vector-diff'"'"'):'"'"'run-nif-conformance'"'"'(),
+                     case maps:get(fail, R, 99) of
+                       0 -> init:stop(0);
+                       _ -> init:stop(1)
+                     end.'
