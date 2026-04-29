@@ -503,3 +503,149 @@
 (claims agent:claude
   :at "2026-04-29T06:20:03Z"
   (given completed-feature-flag-config))
+
+(claims agent:claude
+  :at "2026-04-29T06:20:30Z"
+  (given claim-v1-lfe-facade-rewrite)
+  (normally r-cl-state-v1-lfe-facade-rewrite claim-v1-lfe-facade-rewrite state-claimed-v1-lfe-facade-rewrite)
+  (normally r-cl-chain-v1-lfe-facade-rewrite state-claimed-v1-lfe-facade-rewrite claimed-lfe-facade-rewrite)
+)
+
+;; Propagation rules: failures in 'lfe-facade-rewrite' block downstream tasks
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-end-to-end-smoke)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-handler-tests-pass-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-handler-tests-pass)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-counters-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-telemetry-counters)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-failed failed-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-permanently-failed permanently-failed-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-stale-v1 stale-v1-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+(normally r-propagate-telemetry-histogram-from-lfe-facade-rewrite-timeout-v1 timeout-v1-lfe-facade-rewrite upstream-blocked-telemetry-histogram)
+
+(claims agent:claude
+  :at "2026-04-29T06:25:17Z"
+  (given completed-lfe-facade-rewrite))
+
+(claims agent:claude
+  :at "2026-04-29T06:25:54Z"
+  (given claim-v1-telemetry-counters)
+  (normally r-cl-state-v1-telemetry-counters claim-v1-telemetry-counters state-claimed-v1-telemetry-counters)
+  (normally r-cl-chain-v1-telemetry-counters state-claimed-v1-telemetry-counters claimed-telemetry-counters)
+)
+
+;; Propagation rules: failures in 'telemetry-counters' block downstream tasks
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-failed failed-telemetry-counters upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-permanently-failed permanently-failed-telemetry-counters upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-stale-v1 stale-v1-telemetry-counters upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-telemetry-counters-timeout-v1 timeout-v1-telemetry-counters upstream-blocked-end-to-end-smoke)
+
+(claims agent:claude
+  :at "2026-04-29T06:27:49Z"
+  (given completed-telemetry-counters))
+
+(claims agent:claude
+  :at "2026-04-29T06:27:49Z"
+  (given claim-v1-telemetry-histogram)
+  (normally r-cl-state-v1-telemetry-histogram claim-v1-telemetry-histogram state-claimed-v1-telemetry-histogram)
+  (normally r-cl-chain-v1-telemetry-histogram state-claimed-v1-telemetry-histogram claimed-telemetry-histogram)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:27:49Z"
+  (given completed-telemetry-histogram))
+
+(claims agent:claude
+  :at "2026-04-29T06:27:56Z"
+  (given claim-v1-boot-log)
+  (normally r-cl-state-v1-boot-log claim-v1-boot-log state-claimed-v1-boot-log)
+  (normally r-cl-chain-v1-boot-log state-claimed-v1-boot-log claimed-boot-log)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:28:24Z"
+  (given completed-boot-log))
+
+(claims agent:claude
+  :at "2026-04-29T06:28:51Z"
+  (given claim-v1-handler-tests-pass)
+  (normally r-cl-state-v1-handler-tests-pass claim-v1-handler-tests-pass state-claimed-v1-handler-tests-pass)
+  (normally r-cl-chain-v1-handler-tests-pass state-claimed-v1-handler-tests-pass claimed-handler-tests-pass)
+)
+
+;; Propagation rules: failures in 'handler-tests-pass' block downstream tasks
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-failed failed-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-permanently-failed permanently-failed-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-stale-v1 stale-v1-handler-tests-pass upstream-blocked-end-to-end-smoke)
+(normally r-propagate-end-to-end-smoke-from-handler-tests-pass-timeout-v1 timeout-v1-handler-tests-pass upstream-blocked-end-to-end-smoke)
+
+(claims agent:claude
+  :at "2026-04-29T06:30:01Z"
+  (given completed-handler-tests-pass))
+
+(claims agent:claude
+  :at "2026-04-29T06:30:24Z"
+  (given claim-v1-dockerfile-update)
+  (normally r-cl-state-v1-dockerfile-update claim-v1-dockerfile-update state-claimed-v1-dockerfile-update)
+  (normally r-cl-chain-v1-dockerfile-update state-claimed-v1-dockerfile-update claimed-dockerfile-update)
+)
+
+;; Propagation rules: failures in 'dockerfile-update' block downstream tasks
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-failed failed-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-permanently-failed permanently-failed-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-stale-v1 stale-v1-dockerfile-update upstream-blocked-pin-agreement-check)
+(normally r-propagate-pin-agreement-check-from-dockerfile-update-timeout-v1 timeout-v1-dockerfile-update upstream-blocked-pin-agreement-check)
+
+(claims agent:claude
+  :at "2026-04-29T06:31:59Z"
+  (given completed-dockerfile-update))
+
+(claims agent:claude
+  :at "2026-04-29T06:31:59Z"
+  (given claim-v1-pin-agreement-check)
+  (normally r-cl-state-v1-pin-agreement-check claim-v1-pin-agreement-check state-claimed-v1-pin-agreement-check)
+  (normally r-cl-chain-v1-pin-agreement-check state-claimed-v1-pin-agreement-check claimed-pin-agreement-check)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:31:59Z"
+  (given completed-pin-agreement-check))
+
+(claims agent:claude
+  :at "2026-04-29T06:32:13Z"
+  (given claim-v1-vector-diff-repurpose)
+  (normally r-cl-state-v1-vector-diff-repurpose claim-v1-vector-diff-repurpose state-claimed-v1-vector-diff-repurpose)
+  (normally r-cl-chain-v1-vector-diff-repurpose state-claimed-v1-vector-diff-repurpose claimed-vector-diff-repurpose)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:33:29Z"
+  (given completed-vector-diff-repurpose))
+
+(claims agent:claude
+  :at "2026-04-29T06:33:44Z"
+  (given claim-v1-build-test-darwin-linux)
+  (normally r-cl-state-v1-build-test-darwin-linux claim-v1-build-test-darwin-linux state-claimed-v1-build-test-darwin-linux)
+  (normally r-cl-chain-v1-build-test-darwin-linux state-claimed-v1-build-test-darwin-linux claimed-build-test-darwin-linux)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:33:44Z"
+  (given completed-build-test-darwin-linux))
+
+(claims agent:claude
+  :at "2026-04-29T06:33:44Z"
+  (given claim-v1-end-to-end-smoke)
+  (normally r-cl-state-v1-end-to-end-smoke claim-v1-end-to-end-smoke state-claimed-v1-end-to-end-smoke)
+  (normally r-cl-chain-v1-end-to-end-smoke state-claimed-v1-end-to-end-smoke claimed-end-to-end-smoke)
+)
+
+(claims agent:claude
+  :at "2026-04-29T06:34:42Z"
+  (given completed-end-to-end-smoke))

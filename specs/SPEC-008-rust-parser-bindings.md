@@ -1,8 +1,8 @@
 ---
 id: SPEC-008
 title: Rust Parser Adoption — Replace LFE Parser with `cbcl-erl` NIF
-status: draft
-version: 0.2.0
+status: implementing
+version: 0.3.0
 audience: router-maintainers, deploy-operators
 created: 2026-04-29
 source-protocol: ../../handbook/engineering/usdd-agent-protocol.md
@@ -25,8 +25,8 @@ license: CC BY 4.0
 | --- | --- |
 | Document ID | SPEC-008 |
 | Title | Rust Parser Adoption — Replace LFE Parser with `cbcl-erl` NIF |
-| Status | draft |
-| Version | 0.2.0 |
+| Status | implementing |
+| Version | 0.3.0 |
 | Date | 2026-04-29 |
 | Owners | Anuna Research |
 | Primary audience | Router maintainers, deploy operators |
@@ -35,6 +35,26 @@ license: CC BY 4.0
 | AI Trust tier | Tier 2 — protocol parsing at trust boundary; cross-model review + human review required |
 | Depends on | `cbcl-rs/specs/SPEC-009-erlang-binding.md` (upstream binding crate definition) |
 | Successor (planned) | SPEC-011 — structural contract enforcement (deferred until cbcl-rs SPEC-002 leaves `draft`) |
+
+---
+
+## 0. Implementation Notes (v0.3.0, 2026-04-29)
+
+The router has no production users at this point. The originally planned soak window (REQ-003 default `parser_backend=lfe` for one release; REQ-006 LFE parser removal ≥ 14 days post production cutover) is therefore unnecessary and has been collapsed: the LFE parser, the feature flag, the `both` mode, the disagreement counter, and the rollback runbook are all gone. The cbcl-erl NIF is the only parser path. Sections below preserve the historical motivation; the deltas:
+
+- **REQ-003 (feature-flagged cutover) — superseded.** No flag, no fallback. The `parser_backend` config key, the `CBCL_PARSER_BACKEND` env var override, and the `both` dispatch mode have been removed.
+- **REQ-006 (LFE parser removal) — done early.** `apps/cbcl_router/src/cbcl-parser.lfe` is now ~250 lines: thin facade + NIF-shape-to-LFE-shape translator + strict-mode post-validation. The hand-rolled grammar and AST machinery (parse, parse-expr, parse-list, parse-string, parse-keyword, parse-number, parse-recipient, parse-symbol, ast→message, ast→simple-message-strict, ast→simple-message-lax, ast→wrapped-*, ast→meta-*, params→map, skip-ws, take-symbol-chars, take-digits, escape-char, to-canonical, etc.) are deleted. `parse/1` and `to-canonical/1` exports are dropped.
+- **`cbcl-vector-diff.lfe` reduced.** The sexpr / dialects / r1-r4 / pipeline suites depended on the LFE parser's AST surface and have been removed (~1500 lines deleted). Only `run-nif-conformance` survives, walking the message-shape JSON files (simple, lang, meta, wrapped, invalid). `strings.json` and `canonicalization.json` are left to cbcl-rs's own conformance suite — they test the parser's sexpr-level / canonical-encoding behaviour, which the BEAM binding does not expose.
+- **OBS-001 + OBS-002 lost the `backend` label.** With one backend, the label is uninformative. Counter is now `cbcl_router_parse_total{outcome}`; histogram `cbcl_router_parse_duration_seconds` (no labels). The disagreement counter `cbcl_router_parse_disagree_total` is removed.
+- **`docs/PARSER-ROLLBACK.md` deleted.** No fallback exists; the runbook documented a path that no longer applies.
+- **Test surface shrank.** `cbcl-parser-tests.lfe` was rewritten to exercise only the public facade (10 tests covering simple/lang/meta/wrapped + strict-mode rejections). `cbcl-parser-dispatcher-tests.lfe` deleted (no dispatcher to test).
+
+Verification at the cutover point:
+
+- `rebar3 eunit` — 193 → **186** tests pass (the dispatcher test suite is gone; the new facade tests replace it).
+- `cbcl-vector-diff:run-nif-conformance` against the 5 binding-applicable JSON files — **31/31** vectors pass.
+
+The historical body below is preserved for context and audit; treat the bullets above as authoritative for current behaviour.
 
 ---
 

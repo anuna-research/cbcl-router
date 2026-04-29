@@ -79,17 +79,6 @@
     (port-str
      (application:set_env 'cbcl_router 'http_port
                           (list_to_integer port-str))))
-  ;; SPEC-008 REQ-003: parser_backend = nif | lfe | both. Env-var override
-  ;; lets operators flip the cutover without editing sys.config + redeploying.
-  (case (os:getenv "CBCL_PARSER_BACKEND")
-    ('false 'ok)
-    (str
-     (case (string:lowercase str)
-       ("nif"  (application:set_env 'cbcl_router 'parser_backend 'nif))
-       ("lfe"  (application:set_env 'cbcl_router 'parser_backend 'lfe))
-       ("both" (application:set_env 'cbcl_router 'parser_backend 'both))
-       (other (io:format "WARN: ignoring CBCL_PARSER_BACKEND=~s (expected nif|lfe|both)~n"
-                         (list other))))))
   (case (os:getenv "CBCL_SECRETS_JSON")
     ('false 'ok)
     (json-str
