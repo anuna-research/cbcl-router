@@ -11,6 +11,7 @@ FROM erlang:28-slim AS builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates curl git \
+        build-essential \
         libsodium-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 
@@ -26,6 +27,11 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
       | sh -s -- -y --default-toolchain stable --profile minimal \
  && /root/.cargo/bin/rustc --version
 ENV PATH="/root/.cargo/bin:${PATH}"
+
+# enacl 1.2.1's NIF entry passes a wrong-typed unload fn; Debian trixie's
+# GCC promotes -Wincompatible-pointer-types to an error by default. We're
+# pinned to enacl 1.x (see rebar.config), so demote it to a warning.
+ENV CFLAGS="-Wno-error=incompatible-pointer-types"
 
 WORKDIR /build
 

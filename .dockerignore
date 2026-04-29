@@ -8,5 +8,13 @@ erl_crash.dump
 .DS_Store
 /plans/
 
+# Local NIF artifacts — built fresh inside the Linux builder. Without
+# this, Mach-O .so/.o files from a Mac dev machine ship in the image
+# and fail at link or NIF-load time ("invalid ELF header" /
+# "file format not recognized").
+apps/*/priv/*.so
+apps/*/c_src/*.o
+apps/*/c_src/*.d
+
 # Tests don't need to be in the production image
 apps/cbcl_router/test/
