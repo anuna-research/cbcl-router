@@ -31,17 +31,66 @@
     ((tuple 'error reason)   (tuple 'error reason))
     (other                   (tuple 'error (tuple 'parser-crash other)))))
 
+;; SPEC-008 facade: parse-message and parse-message-lax dispatch on
+;; parser_backend = lfe | nif | both. Public signatures unchanged so call
+;; sites in cbcl-ingress-handler, cbcl-agent-ws, cbcl-dispatcher are
+;; untouched. The pre-existing LFE implementation is kept as the -lfe
+;; variants below; translation from cbcl-erl's NIF shape to the LFE
+;; tagged-AST shape is in nif->lfe* at the bottom of this module.
+
 (defun parse-message (bytes)
+  (case (application:get_env 'cbcl_router 'parser_backend 'lfe)
+    ((tuple 'ok 'nif)  (parse-message-nif bytes))
+    ((tuple 'ok 'both) (parse-message-both 'strict bytes))
+    (_                 (parse-message-lfe bytes))))
+
+(defun parse-message-lax (bytes)
+  (case (application:get_env 'cbcl_router 'parser_backend 'lfe)
+    ((tuple 'ok 'nif)  (parse-message-lax-nif bytes))
+    ((tuple 'ok 'both) (parse-message-both 'lax bytes))
+    (_                 (parse-message-lax-lfe bytes))))
+
+;; --- LFE backend (the original implementation) ---
+
+(defun parse-message-lfe (bytes)
   (case (parse bytes)
     ((tuple 'ok ast) (ast->message ast))
     (err             err)))
 
-(defun parse-message-lax (bytes)
+(defun parse-message-lax-lfe (bytes)
   ;; For messages whose dialect context is provided out-of-band;
   ;; accepts any symbol as performative.
   (case (parse bytes)
     ((tuple 'ok ast) (ast->simple-message-lax ast))
     (err             err)))
+
+;; --- NIF backend (cbcl-erl) ---
+
+(defun parse-message-nif (bytes)
+  (case (catch (cbcl_erl:parse_message bytes))
+    ((tuple 'ok nif-msg)    (tuple 'ok (nif->lfe nif-msg)))
+    ((tuple 'error reason)  (tuple 'error reason))
+    (other                  (tuple 'error (tuple 'nif-crash other)))))
+
+(defun parse-message-lax-nif (bytes)
+  (case (catch (cbcl_erl:parse_message_lax bytes))
+    ((tuple 'ok nif-msg)    (tuple 'ok (nif->lfe-simple nif-msg)))
+    ((tuple 'error reason)  (tuple 'error reason))
+    (other                  (tuple 'error (tuple 'nif-crash other)))))
+
+;; --- both backend: run both, log disagreements, return LFE result ---
+
+(defun parse-message-both (mode bytes)
+  (let ((lfe-result (case mode
+                      ('strict (parse-message-lfe bytes))
+                      ('lax    (parse-message-lax-lfe bytes))))
+        (nif-result (case mode
+                      ('strict (parse-message-nif bytes))
+                      ('lax    (parse-message-lax-nif bytes)))))
+    (case (results-agree? lfe-result nif-result)
+      ('true  'ok)
+      ('false (telemetry-disagree mode lfe-result nif-result)))
+    lfe-result))
 
 ;; --------------------------------------------------------------------
 ;; recursive descent — returns {ok, AST, RestChars}
@@ -452,3 +501,145 @@
                     '()
                     bins)))
        (iolist_to_binary parts)))))
+
+;; ===========================================================================
+;; SPEC-008 NIF → LFE translation
+;;
+;; cbcl-erl returns BEAM-idiomatic maps where:
+;;   - performative is an atom (or `{custom, Bin}` for non-core perfs)
+;;   - content is a flat term (binary string, integer, list, …)
+;;   - params is `#{keyword => Map, positional => List}`
+;;   - the variant is `type => simple|dialect|wrapped|meta`
+;;
+;; The LFE callers (dispatcher, ingress) expect:
+;;   - performative as a binary
+;;   - content as a tagged AST tuple `{string,B} | {number,N} | {list,Items}`
+;;   - params as a flat keyword map
+;;   - the variant as `kind => simple-message | dialect-message | …`
+;;
+;; The translation re-tags content heuristically (binary→string, int→number,
+;; list→list). This is lossy for ambiguous cases (e.g. a string that looks
+;; numeric) but covers the production-traffic shape. The TEST-002 vector-diff
+;; harness will surface any case the heuristic gets wrong.
+;; ===========================================================================
+
+(defun nif->lfe (nif-msg)
+  (case (maps:get 'type nif-msg 'unknown)
+    ('simple   (nif->lfe-simple nif-msg))
+    ('dialect  (nif->lfe-dialect nif-msg))
+    ('wrapped  (nif->lfe-wrapped nif-msg))
+    ('meta     (nif->lfe-meta nif-msg))
+    (_         nif-msg)))
+
+(defun nif->lfe-simple (nif-msg)
+  (map 'kind         'simple-message
+       'performative (nif-perf->binary (maps:get 'performative nif-msg))
+       'recipient    (maps:get 'recipient nif-msg 'undefined)
+       'content      (nif-content->ast (maps:get 'content nif-msg 'undefined))
+       'params       (nif-params->kwmap (maps:get 'params nif-msg #m()))))
+
+(defun nif->lfe-dialect (nif-msg)
+  (map 'kind    'dialect-message
+       'dialect (maps:get 'dialect nif-msg)
+       'message (nif->lfe-simple (maps:get 'inner nif-msg))))
+
+(defun nif->lfe-wrapped (nif-msg)
+  (let* ((wrapper (maps:get 'wrapper nif-msg))
+         (inner   (nif->lfe (maps:get 'inner nif-msg)))
+         (params  (nif-params->kwmap (maps:get 'params nif-msg #m()))))
+    (case wrapper
+      ('signed
+       (let ((positional (maps:get 'positional
+                                   (maps:get 'params nif-msg #m()) '())))
+         (map 'kind      'wrapped-message
+              'wrapper   #"signed"
+              'signature (case positional
+                           ((cons s _) s)
+                           (_ #""))
+              'inner     inner)))
+      ('envelope
+       (map 'kind    'wrapped-message
+            'wrapper #"envelope"
+            'inner   inner
+            'params  params))
+      ('with-limits
+       (map 'kind    'wrapped-message
+            'wrapper #"with-limits"
+            'inner   inner
+            'limits  params))
+      (_
+       (map 'kind 'wrapped-message
+            'wrapper (atom_to_binary wrapper 'utf8)
+            'inner inner)))))
+
+(defun nif->lfe-meta (nif-msg)
+  ;; cbcl-erl encodes meta-messages with at least `operation`. Pass through
+  ;; the operation tag and the inner expression unchanged.
+  (map 'kind      'meta-message
+       'operation (case (maps:get 'operation nif-msg 'undefined)
+                    (a (when (is_atom a)) (atom_to_binary a 'utf8))
+                    (b b))
+       'expr      (maps:get 'inner nif-msg 'undefined)))
+
+(defun nif-perf->binary
+  (((tuple 'custom bin)) bin)
+  ((a) (when (is_atom a)) (atom_to_binary a 'utf8))
+  ((b) (when (is_binary b)) b))
+
+(defun nif-content->ast (content)
+  (cond
+    ((=:= content 'undefined) 'undefined)
+    ((is_binary content)      (tuple 'string content))
+    ((is_integer content)     (tuple 'number content))
+    ((is_float content)       (tuple 'number content))
+    ((=:= content 'true)      (tuple 'boolean 'true))
+    ((=:= content 'false)     (tuple 'boolean 'false))
+    ((is_list content)
+     (cons 'list (lists:map #'nif-content->ast/1 content)))
+    ('true content)))
+
+(defun nif-params->kwmap (nif-params)
+  ;; LFE callers see params as a flat keyword map. The cbcl-erl
+  ;; `positional` slot is dropped here; signed/envelope wrappers consume
+  ;; positional separately in nif->lfe-wrapped.
+  (case nif-params
+    (m (when (is_map m)) (maps:get 'keyword m #m()))
+    (_ #m())))
+
+(defun results-agree? (a b)
+  (=:= (canonicalise-result a) (canonicalise-result b)))
+
+(defun canonicalise-result (r)
+  ;; Compare on observable fields only — the LFE and NIF backends will
+  ;; differ on AST formatting in ways that are not user-visible. We
+  ;; consider results equal when the kind, performative, recipient, and
+  ;; (for dialect-wrapped) the dialect agree.
+  (case r
+    ((tuple 'ok msg)
+     (tuple 'ok
+            (case (maps:get 'kind msg 'unknown)
+              ('simple-message
+               (tuple 'simple
+                      (maps:get 'performative msg)
+                      (maps:get 'recipient msg)))
+              ('dialect-message
+               (tuple 'dialect
+                      (maps:get 'dialect msg)
+                      (let ((inner (maps:get 'message msg #m())))
+                        (tuple (maps:get 'performative inner)
+                               (maps:get 'recipient inner)))))
+              ('wrapped-message
+               (tuple 'wrapped (maps:get 'wrapper msg)))
+              ('meta-message
+               (tuple 'meta (maps:get 'operation msg)))
+              (k (tuple 'other k)))))
+    ((tuple 'error _) 'error)
+    (other (tuple 'crash other))))
+
+(defun telemetry-disagree (mode lfe nif)
+  (try
+    (prometheus_counter:inc 'cbcl_router_parse_disagree_total)
+    (catch
+      ((tuple _ _ _) 'ok)))
+  (logger:warning "parser-backend disagreement mode=~p lfe=~p nif=~p"
+                  (list mode lfe nif)))
