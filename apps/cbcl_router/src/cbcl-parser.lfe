@@ -16,7 +16,8 @@
     (parse 1)               ; Binary -> {ok, AST} | {error, Reason}
     (parse-message 1)       ; Binary -> {ok, Message} | {error, Reason}
     (parse-message-lax 1)   ; as parse-message but accepts custom performatives
-    (to-canonical 1)))      ; AST -> Binary (RFC 9804 canonical form)
+    (to-canonical 1)        ; AST -> Binary (RFC 9804 canonical form)
+    (current-backend 0)))   ; SPEC-008: parser_backend selector (test-visible)
 
 ;; --------------------------------------------------------------------
 ;; public entry points
@@ -59,7 +60,11 @@
     result))
 
 (defun current-backend ()
-  (case (application:get_env 'cbcl_router 'parser_backend 'lfe)
+  ;; application:get_env/2 returns {ok, Value} | undefined. The /3 form
+  ;; that takes a default returns the value directly without the {ok, _}
+  ;; wrap — the earlier /3 + (tuple 'ok b) shape always fell through to
+  ;; the lfe default and silently disabled the cutover.
+  (case (application:get_env 'cbcl_router 'parser_backend)
     ((tuple 'ok b) b)
     (_ 'lfe)))
 
@@ -95,16 +100,49 @@
 ;; --- NIF backend (cbcl-erl) ---
 
 (defun parse-message-nif (bytes)
+  ;; cbcl_erl:parse_message accepts inputs the LFE strict parser rejects
+  ;; (custom top-level performatives, tell/ask without recipient). To
+  ;; preserve the LFE parse-message/1 contract for callers, post-validate
+  ;; the translated message and convert lax-but-invalid results to
+  ;; LFE-equivalent error atoms.
   (case (catch (cbcl_erl:parse_message bytes))
-    ((tuple 'ok nif-msg)    (tuple 'ok (nif->lfe nif-msg)))
+    ((tuple 'ok nif-msg)
+     (let ((lfe-msg (nif->lfe nif-msg)))
+       (case (lfe-strict-validate lfe-msg)
+         ('ok                   (tuple 'ok lfe-msg))
+         ((tuple 'error reason) (tuple 'error reason)))))
     ((tuple 'error reason)  (tuple 'error reason))
     (other                  (tuple 'error (tuple 'nif-crash other)))))
 
 (defun parse-message-lax-nif (bytes)
+  ;; lax mode mirrors LFE ast->simple-message-lax — custom performatives
+  ;; are allowed and recipient is optional, so no post-validation runs.
   (case (catch (cbcl_erl:parse_message_lax bytes))
     ((tuple 'ok nif-msg)    (tuple 'ok (nif->lfe-simple nif-msg)))
     ((tuple 'error reason)  (tuple 'error reason))
     (other                  (tuple 'error (tuple 'nif-crash other)))))
+
+;; SPEC-008: enforce LFE strict-mode invariants on translated NIF
+;; messages so the public parse-message/1 contract matches the historical
+;; LFE behaviour. Strictness applies to top-level simple messages and to
+;; the inner of wrapped messages (per ast->message); dialect-wrapped
+;; (lang …) and meta-message variants are not validated here.
+(defun lfe-strict-validate (msg)
+  (case (maps:get 'kind msg 'unknown)
+    ('simple-message       (validate-simple-strict msg))
+    ('wrapped-message      (lfe-strict-validate (maps:get 'inner msg #m())))
+    (_                     'ok)))
+
+(defun validate-simple-strict (msg)
+  (let ((perf      (maps:get 'performative msg))
+        (recipient (maps:get 'recipient msg 'undefined)))
+    (cond
+      ((not (lists:member perf (CORE-PERFORMATIVES)))
+       (tuple 'error 'unknown-performative))
+      ((and (lists:member perf (REQUIRES-RECIPIENT))
+            (=:= recipient 'undefined))
+       (tuple 'error 'missing-recipient))
+      ('true 'ok))))
 
 ;; --- both backend: run both, log disagreements, return LFE result ---
 
@@ -560,11 +598,24 @@
     (_         nif-msg)))
 
 (defun nif->lfe-simple (nif-msg)
-  (map 'kind         'simple-message
-       'performative (nif-perf->binary (maps:get 'performative nif-msg))
-       'recipient    (maps:get 'recipient nif-msg 'undefined)
-       'content      (nif-content->ast (maps:get 'content nif-msg 'undefined))
-       'params       (nif-params->kwmap (maps:get 'params nif-msg #m()))))
+  ;; The NIF stores `:thread` as a top-level structural field rather
+  ;; than under params; the LFE parser collects every keyword pair into
+  ;; params, so to preserve LFE-side caller behaviour we fold the NIF's
+  ;; `thread` (when set) back into the params keyword map as a tagged
+  ;; AST string. `sender` and `caused_by` are SPEC-002 NIF additions
+  ;; that the LFE parser never produced — drop them silently.
+  (let* ((nif-params (maps:get 'params nif-msg #m()))
+         (kwmap0     (nif-params->kwmap nif-params))
+         (kwmap      (case (maps:get 'thread nif-msg 'undefined)
+                       ('undefined kwmap0)
+                       (t (when (is_binary t))
+                          (maps:put #"thread" (tuple 'string t) kwmap0))
+                       (_ kwmap0))))
+    (map 'kind         'simple-message
+         'performative (nif-perf->binary (maps:get 'performative nif-msg))
+         'recipient    (strip-recipient (maps:get 'recipient nif-msg 'undefined))
+         'content      (nif-content->ast (maps:get 'content nif-msg 'undefined))
+         'params       kwmap)))
 
 (defun nif->lfe-dialect (nif-msg)
   (map 'kind    'dialect-message
@@ -590,7 +641,9 @@
             'wrapper #"envelope"
             'inner   inner
             'params  params))
-      ('with-limits
+      ;; cbcl-erl emits the wrapper atom as `with_limits` (underscore),
+      ;; not `with-limits`; rustler atoms can't contain hyphens.
+      ('with_limits
        (map 'kind    'wrapped-message
             'wrapper #"with-limits"
             'inner   inner
@@ -601,13 +654,38 @@
             'inner inner)))))
 
 (defun nif->lfe-meta (nif-msg)
-  ;; cbcl-erl encodes meta-messages with at least `operation`. Pass through
-  ;; the operation tag and the inner expression unchanged.
-  (map 'kind      'meta-message
-       'operation (case (maps:get 'operation nif-msg 'undefined)
-                    (a (when (is_atom a)) (atom_to_binary a 'utf8))
-                    (b b))
-       'expr      (maps:get 'inner nif-msg 'undefined)))
+  ;; cbcl-erl encodes meta as `#{type => meta, dialect_def => [SExpr...]}`.
+  ;; The dialect_def list mirrors the original (meta ...) body — first
+  ;; element is the operation symbol (query|define|...), the rest is its
+  ;; payload. Translate to the LFE meta-message shape produced by
+  ;; ast->meta-query / ast->meta-define so callers see one shape.
+  (case (maps:get 'dialect_def nif-msg '())
+    ;; (query (qtype dname))  → operation=query + query_type + dialect_name
+    ((cons (tuple 'symbol #"query")
+           (cons (cons (tuple 'symbol qtype)
+                       (cons (tuple 'symbol dname) '()))
+                 '()))
+     (map 'kind         'meta-message
+          'operation    #"query"
+          'query_type   qtype
+          'dialect_name dname))
+    ;; (define dname ...rest) → operation=define + dialect_name
+    ((cons (tuple 'symbol #"define")
+           (cons (tuple 'symbol dname) _rest))
+     (map 'kind         'meta-message
+          'operation    #"define"
+          'dialect_name dname))
+    ;; (query <other>) → bare query with raw expr (matches LFE fallback)
+    ((cons (tuple 'symbol #"query") (cons inner '()))
+     (map 'kind      'meta-message
+          'operation #"query"
+          'expr      inner))
+    ;; Unknown shape — preserve the raw dialect_def under expr so callers
+    ;; can introspect; mirrors LFE's `operation = "other"` fallback.
+    (other
+     (map 'kind      'meta-message
+          'operation #"other"
+          'expr      other))))
 
 (defun nif-perf->binary
   (((tuple 'custom bin)) bin)
@@ -615,23 +693,48 @@
   ((b) (when (is_binary b)) b))
 
 (defun nif-content->ast (content)
+  ;; LFE-side AST tags (`integer`, `float`, `string`, `boolean`, `list`)
+  ;; come from cbcl-parser:parse-number / parse-string / parse-expr —
+  ;; the harness compares JSON literals against these specific atoms.
+  ;; A previous version emitted `{number, _}`, an unrecognised tag that
+  ;; failed harness comparisons even when the value was correct.
   (cond
     ((=:= content 'undefined) 'undefined)
     ((is_binary content)      (tuple 'string content))
-    ((is_integer content)     (tuple 'number content))
-    ((is_float content)       (tuple 'number content))
+    ((is_integer content)     (tuple 'integer content))
+    ((is_float content)       (tuple 'float content))
     ((=:= content 'true)      (tuple 'boolean 'true))
     ((=:= content 'false)     (tuple 'boolean 'false))
     ((is_list content)
      (cons 'list (lists:map #'nif-content->ast/1 content)))
     ('true content)))
 
+(defun strip-recipient
+  (('undefined) 'undefined)
+  ((b) (when (is_binary b))
+   ;; cbcl-erl returns `<<"@bob">>`; the LFE parser yields `<<"bob">>`
+   ;; (the @ is the recipient sigil, not part of the agent id). Strip a
+   ;; leading @ so the public parse-message/1 contract is consistent
+   ;; across backends.
+   (case b
+     (#"" #"")
+     (_ (case (binary:first b)
+          (64 (binary:part b 1 (- (byte_size b) 1)))   ; 64 = `@`
+          (_ b))))))
+
 (defun nif-params->kwmap (nif-params)
-  ;; LFE callers see params as a flat keyword map. The cbcl-erl
-  ;; `positional` slot is dropped here; signed/envelope wrappers consume
-  ;; positional separately in nif->lfe-wrapped.
+  ;; LFE callers see params as a flat keyword map whose values are
+  ;; tagged AST tuples (`{string, _} | {number, _} | …`). The cbcl-erl
+  ;; `keyword` map values are bare terms — re-tag each via
+  ;; nif-content->ast/1. The `positional` slot is dropped here; signed
+  ;; and other wrappers consume positional separately.
   (case nif-params
-    (m (when (is_map m)) (maps:get 'keyword m #m()))
+    (m (when (is_map m))
+     (maps:from_list
+       (lists:map
+         (lambda (kv)
+           (tuple (element 1 kv) (nif-content->ast (element 2 kv))))
+         (maps:to_list (maps:get 'keyword m #m())))))
     (_ #m())))
 
 (defun results-agree? (a b)
@@ -665,8 +768,12 @@
     (other (tuple 'crash other))))
 
 (defun telemetry-disagree (mode lfe nif)
+  ;; The counter was declared with a binary name + empty labels list in
+  ;; cbcl-auth-shell-observability:setup/0; prometheus_counter treats
+  ;; binary names and atom names as distinct keys, so the previous atom
+  ;; form raised unknown_metric and the counter never moved.
   (try
-    (prometheus_counter:inc 'cbcl_router_parse_disagree_total)
+    (prometheus_counter:inc #"cbcl_router_parse_disagree_total" '())
     (catch
       ((tuple _ _ _) 'ok)))
   (logger:warning "parser-backend disagreement mode=~p lfe=~p nif=~p"

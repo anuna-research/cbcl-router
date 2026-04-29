@@ -127,7 +127,23 @@
       (let ((nif-r (cbcl-parser:parse-message-lax bytes)))
         (is-equal (observable lfe-r) (observable nif-r))))))
 
-;; --- TEST-DISP-008: full vector spot-check (simple cases) -----------
+;; --- TEST-DISP-008: regression — current-backend honours app env ----
+
+(deftest current-backend-honours-app-env
+  ;; Direct regression for the get_env/3-vs-/2 bug. The previous
+  ;; dispatcher used application:get_env/3 + (tuple 'ok b) pattern,
+  ;; which never matched (the /3 form returns the value directly), so
+  ;; current-backend always returned 'lfe and the entire NIF cutover
+  ;; was inert. This asserts the function reads the configured atom.
+  (set-backend 'lfe)
+  (is-equal 'lfe (cbcl-parser:current-backend))
+  (set-backend 'nif)
+  (is-equal 'nif (cbcl-parser:current-backend))
+  (set-backend 'both)
+  (is-equal 'both (cbcl-parser:current-backend))
+  (set-backend 'lfe))
+
+;; --- TEST-DISP-009: full vector spot-check (simple cases) -----------
 
 (deftest backend-parity-spot-vectors
   (let ((vectors (list
