@@ -35,6 +35,17 @@
   (declare-counter   #"revocations_total"
                      #"Agents revoked (labels: actor)"
                      '(actor))
+  ;; SPEC-008 OBS-001 + OBS-002 — parser backend telemetry.
+  (declare-counter   #"cbcl_router_parse_total"
+                     #"CBCL parse calls by backend (lfe|nif|both) and outcome (ok|error)"
+                     '(backend outcome))
+  (declare-counter   #"cbcl_router_parse_disagree_total"
+                     #"Times the lfe and nif backends disagreed under parser_backend=both"
+                     '())
+  (declare-histogram #"cbcl_router_parse_duration_seconds"
+                     #"CBCL parse latency by backend (SPEC-008 NFR-001)"
+                     '(backend)
+                     '(0.00001 0.00005 0.0001 0.0005 0.001 0.005 0.025 0.1))
   ;; Histograms
   (declare-histogram #"enrollment_duration_ms"
                      #"End-to-end enrollment handshake duration"

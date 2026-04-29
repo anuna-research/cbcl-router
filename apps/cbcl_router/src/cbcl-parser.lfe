@@ -39,16 +39,44 @@
 ;; tagged-AST shape is in nif->lfe* at the bottom of this module.
 
 (defun parse-message (bytes)
-  (case (application:get_env 'cbcl_router 'parser_backend 'lfe)
-    ((tuple 'ok 'nif)  (parse-message-nif bytes))
-    ((tuple 'ok 'both) (parse-message-both 'strict bytes))
-    (_                 (parse-message-lfe bytes))))
+  (let* ((backend (current-backend))
+         (start   (erlang:monotonic_time 'microsecond))
+         (result  (case backend
+                    ('nif  (parse-message-nif bytes))
+                    ('both (parse-message-both 'strict bytes))
+                    (_     (parse-message-lfe bytes)))))
+    (emit-parse-metrics backend start result)
+    result))
 
 (defun parse-message-lax (bytes)
+  (let* ((backend (current-backend))
+         (start   (erlang:monotonic_time 'microsecond))
+         (result  (case backend
+                    ('nif  (parse-message-lax-nif bytes))
+                    ('both (parse-message-both 'lax bytes))
+                    (_     (parse-message-lax-lfe bytes)))))
+    (emit-parse-metrics backend start result)
+    result))
+
+(defun current-backend ()
   (case (application:get_env 'cbcl_router 'parser_backend 'lfe)
-    ((tuple 'ok 'nif)  (parse-message-lax-nif bytes))
-    ((tuple 'ok 'both) (parse-message-both 'lax bytes))
-    (_                 (parse-message-lax-lfe bytes))))
+    ((tuple 'ok b) b)
+    (_ 'lfe)))
+
+;; SPEC-008 OBS-001 (counter) + OBS-002 (histogram). Failures in the
+;; metrics path are caught and dropped — observability must never crash
+;; the parse hot path. Backend label is the atom name as binary.
+(defun emit-parse-metrics (backend start-us result)
+  (let* ((backend-bin (atom_to_binary backend 'utf8))
+         (outcome     (case result
+                        ((tuple 'ok _) #"ok")
+                        (_             #"error")))
+         (elapsed-s   (/ (- (erlang:monotonic_time 'microsecond) start-us)
+                         1000000.0)))
+    (catch (prometheus_counter:inc #"cbcl_router_parse_total"
+                                   (list backend-bin outcome)))
+    (catch (prometheus_histogram:observe #"cbcl_router_parse_duration_seconds"
+                                         (list backend-bin) elapsed-s))))
 
 ;; --- LFE backend (the original implementation) ---
 

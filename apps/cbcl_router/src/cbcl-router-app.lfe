@@ -55,6 +55,10 @@
        ;; Register Prometheus metrics before accepting traffic so the first
        ;; observation can't lose a counter to declare-after-inc races.
        (cbcl-auth-shell-observability:setup)
+       ;; SPEC-008 OBS-003: log the cbcl-erl NIF identity at boot. If
+       ;; parser_backend=lfe and the NIF was never loaded by another caller,
+       ;; cbcl_erl:versions/0 raises nif_not_loaded — caught and skipped.
+       (log-cbcl-erl-identity)
        ;; Bootstrap admin must be registered before accepting requests (REQ-013).
        (case (cbcl-auth-shell-bootstrap-admin:init)
          ('ok
@@ -106,6 +110,33 @@
     (maps:get #"secret" m #"")
     (maps:get #"principal_id" m #"")
     (maps:get #"scopes" m '())))
+
+(defun log-cbcl-erl-identity ()
+  ;; SPEC-008 OBS-003. cbcl_erl:versions/0 returns
+  ;; {CbclRsGitRevision, CbclCoreVersion, CbclErlVersion}. Hash the loaded
+  ;; libcbcl_erl binary so operators can spot a stale .so vs the recorded
+  ;; cbcl-rs revision. Best-effort: failures are logged at warning level
+  ;; so a missing/unloadable NIF doesn't block boot.
+  (case (catch (cbcl_erl:versions))
+    ((tuple sha core erl)
+     (let ((nif-sha (cbcl-erl-binary-sha)))
+       (logger:info
+         "cbcl_erl loaded cbcl_rs_sha=~s cbcl_core_version=~s cbcl_erl_version=~s nif_sha256=~s"
+         (list sha core erl nif-sha))))
+    (other
+     (logger:warning "cbcl_erl identity unavailable: ~p" (list other)))))
+
+(defun cbcl-erl-binary-sha ()
+  (case (catch
+          (let ((path (filename:join (code:priv_dir 'cbcl_router) "libcbcl_erl.so")))
+            (case (file:read_file path)
+              ((tuple 'ok bytes)
+               (binary:encode_hex
+                 (crypto:hash 'sha256 bytes)
+                 'lowercase))
+              (_ #"unavailable"))))
+    (b (when (is_binary b)) b)
+    (_ #"unavailable")))
 
 (defun stop (_state)
   (cowboy:stop_listener 'cbcl-router-http)
