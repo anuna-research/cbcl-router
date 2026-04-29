@@ -18,7 +18,11 @@
     (run-dialects 0)
     (run-r1r4 0)
     (run-pipeline 0)
-    (run-everything 0)))
+    (run-everything 0)
+    ;; SPEC-008 REQ-002: harness repurposed as a router-side
+    ;; conformance gate against the cbcl-erl NIF.
+    (run-nif-conformance 0)
+    (main 1)))
 
 (defun VECTORS-DIR ()
   (case (os:getenv "CBCL_VECTORS_DIR")
@@ -1085,6 +1089,46 @@
 ;; --------------------------------------------------------------------
 ;; Aggregate runner — all suites
 ;; --------------------------------------------------------------------
+
+;; SPEC-008 REQ-002: NIF conformance entry point. Switches the LFE
+;; facade to parser_backend=nif and runs the message-level subset of
+;; the canonical corpus (the only subset that goes through
+;; parse-message — the sexpr/dialects/r1-r4/pipeline suites use
+;; AST-level helpers that the NIF does not expose). Restores the
+;; previous backend on exit. Returns the same {total, pass, fail}
+;; map as run-all.
+;;
+;; Used in CI via `rebar3 lfe run -e '(cbcl-vector-diff:run-nif-conformance)'`
+;; or via the main/1 escript-style entry below.
+(defun run-nif-conformance ()
+  (let ((prev (case (application:get_env 'cbcl_router 'parser_backend)
+                ((tuple 'ok b) b)
+                (_ 'lfe))))
+    (application:set_env 'cbcl_router 'parser_backend 'nif)
+    (try
+      (let ((r (run-all)))
+        (io:format "~nNIF CONFORMANCE: backend=nif corpus=messages/ ~p~n" (list r))
+        r)
+      (after
+        (application:set_env 'cbcl_router 'parser_backend prev)))))
+
+;; main/1 lets CI invoke the harness as an escript-style entry:
+;;   rebar3 lfe run -- nif        ; run-nif-conformance, exit 0/1 on fail
+;;   rebar3 lfe run -- everything ; legacy run-everything
+(defun main (args)
+  (let ((mode (case args
+                ((cons "nif" _)         'nif)
+                ((cons "everything" _)  'everything)
+                (_                      'nif))))
+    (case mode
+      ('nif
+       (let ((r (run-nif-conformance)))
+         (case (maps:get 'fail r 0)
+           (0 (erlang:halt 0))
+           (_ (erlang:halt 1)))))
+      ('everything
+       (run-everything)
+       (erlang:halt 0)))))
 
 (defun run-everything ()
   (let* ((r-msg (run-all))

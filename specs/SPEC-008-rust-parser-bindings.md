@@ -306,7 +306,7 @@ The following are explicitly unresolved and SHOULD be answered before promoting 
 2. **`cbcl-csexp.lfe` co-migration.** Out of scope here, but the receipt parser is a candidate for a future SPEC if cbcl-rs grows a canonical CSEXP module.
 3. **Production smoke harness scope.** TEST-005 currently asserts the artefact exists; a stronger smoke test would replay 24h of anonymised production messages through the NIF as part of the staging gate. Decide whether that lives in this SPEC or in a deployment-specific process doc.
 4. **SPEC-011 readiness.** SPEC-011 (structural contract enforcement) blocks on cbcl-rs SPEC-002 leaving `draft`. Confirm with cbcl-rs maintainers when that is expected and whether SPEC-008 ships before, alongside, or after SPEC-011 is opened.
-5. **Rollback runbook.** The feature flag defaults to `lfe` for one release, then flips. Document the explicit rollback procedure (env var override, redeploy steps, observability signals to monitor) before the flag-flip release.
+5. ~~**Rollback runbook.** The feature flag defaults to `lfe` for one release, then flips. Document the explicit rollback procedure (env var override, redeploy steps, observability signals to monitor) before the flag-flip release.~~ **Resolved** by `docs/PARSER-ROLLBACK.md`.
 
 Open questions covering the binding crate itself (scheduler class, error categorisation granularity, conformance schema versioning, threading audit) are tracked in `cbcl-rs/SPEC-009/§11` and are not duplicated here.
 

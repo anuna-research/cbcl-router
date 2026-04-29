@@ -72,3 +72,24 @@ jobs:
 
       - name: Run unit tests
         run: rebar3 eunit
+
+      # SPEC-008 REQ-002 / TEST-002: vector-diff harness, repurposed
+      # as a router-side conformance gate. Switches the LFE facade to
+      # parser_backend=nif and runs every JSON vector under
+      # cbcl-rs/test-vectors/messages/ through the NIF; halts non-zero
+      # on any mismatch.
+      - name: NIF parser conformance gate
+        env:
+          CBCL_VECTORS_DIR: ${{ env.CBCL_RS_PATH }}/test-vectors
+        run: |
+          erl -pa _build/default/lib/cbcl_router/ebin \
+              -pa _build/default/lib/lfe/ebin \
+              -pa _build/default/lib/jsx/ebin \
+              -pa _build/default/lib/prometheus/ebin \
+              -noshell \
+              -eval 'application:load(cbcl_router),
+                     R = ('"'"'cbcl-vector-diff'"'"'):'"'"'run-nif-conformance'"'"'(),
+                     case maps:get(fail, R, 99) of
+                       0 -> init:stop(0);
+                       _ -> init:stop(1)
+                     end.'
