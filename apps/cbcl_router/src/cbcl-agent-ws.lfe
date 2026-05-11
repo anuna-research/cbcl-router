@@ -130,8 +130,20 @@
   ;; keep the WebSocket flow self-contained (no separate HTTP poll
   ;; required), collect the reply bytes from storage and emit them
   ;; back as WS frames in the same turn.
-  (let ((principal (maps:get 'principal state 'undefined)))
-    (case (catch (cbcl-dispatcher:submit message bytes principal #"ws-meta"))
+  ;;
+  ;; Reply addressing: the auth principal and the agent's
+  ;; self-chosen hello name can diverge (one session, one
+  ;; credential, free choice of agent-id). Subscription pushes use
+  ;; agent-id as the recipient; inline meta replies must do the
+  ;; same, otherwise the agent receives `(reply @<principal-id> ...)`
+  ;; addressed to an identity its peers don't know.
+  (let* ((principal (maps:get 'principal state 'undefined))
+         (agent-id  (maps:get 'agent-id  state 'undefined))
+         (reply-to  (case agent-id
+                      ('undefined principal)
+                      (id         id))))
+    (case (catch (cbcl-dispatcher:submit message bytes principal
+                                          #"ws-meta" reply-to))
       ((tuple 'ok receipt-id _seq _cap _to)
        (case (collect-reply-bytes receipt-id)
          (() (tuple 'ok state))
@@ -201,8 +213,12 @@
 
 (defun handle-terminal (kind message bytes state)
   ;; Agent has completed (or errored out on) a dispatched ask.
+  ;; Pass self() so the dispatcher can reject terminals from a stale
+  ;; pid for the same agent-id (e.g. an old session whose row was
+  ;; replaced when the agent reconnected).
   (cbcl-storage:append-terminal kind message bytes)
-  (cbcl-dispatcher:ack-terminal (maps:get 'agent-id state 'undefined) message)
+  (cbcl-dispatcher:ack-terminal (maps:get 'agent-id state 'undefined)
+                                (self) message)
   (tuple 'ok state))
 
 ;; --------------------------------------------------------------------

@@ -106,6 +106,75 @@
     (exit sub-pid 'normal)))
 
 ;; --------------------------------------------------------------------
+;; regression: stale-pid terminal must not decr current session
+;; --------------------------------------------------------------------
+
+(deftest stale-pid-terminal-does-not-decr-reconnected-session
+  ;; Agent A dispatches receipt R on pid-old. A disconnects and
+  ;; reconnects under the same agent-id with pid-new — the registry
+  ;; row is replaced with inflight=0 (the dead pid's work is no
+  ;; longer ours). New work dispatched on pid-new brings the
+  ;; counter to 1. A late terminal arriving from pid-old echoing R
+  ;; matches agent-id but NOT the dispatched pid stored in the
+  ;; in-flight row, so it must not decrement the new session.
+  (start-stack)
+  (let* ((test-pid  (self))
+         (pid-old   (spawn (lambda () (recorder-loop test-pid 'old))))
+         (pid-new   (spawn (lambda () (recorder-loop test-pid 'new)))))
+    ;; Session 1
+    (cbcl-agent-registry:register #"agent" pid-old #"p" (list #"d"))
+    (let ((r1 (submit! #"(lang d (ask @any \"go\"))" #"prod")))
+      (is-equal #"agent" (ok-dispatched-to r1))
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))
+      (let ((receipt-id (ok-receipt r1)))
+        ;; Reconnect under same id with new pid — counter resets to 0.
+        (cbcl-agent-registry:register #"agent" pid-new #"p" (list #"d"))
+        (is-equal 0 (cbcl-agent-registry:inflight-count #"agent"))
+        ;; New work on the new session brings counter to 1.
+        (submit! #"(lang d (ask @any \"go\"))" #"prod")
+        (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))
+        ;; Late terminal from pid-old echoing R1 — must be rejected.
+        (let ((late (map 'kind 'simple-message
+                         'performative #"reply"
+                         'content (tuple 'string #"ok")
+                         'params  (map #"thread"
+                                       (tuple 'string receipt-id)))))
+          (cbcl-dispatcher:ack-terminal #"agent" pid-old late))
+        (timer:sleep 50)
+        (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))))
+    (exit pid-old 'normal)
+    (exit pid-new 'normal)))
+
+;; --------------------------------------------------------------------
+;; regression: WS meta replies addressed to agent-id, not principal
+;; --------------------------------------------------------------------
+
+(deftest ws-meta-reply-addressed-to-agent-id-not-principal
+  ;; Principal id and agent-id can diverge (one credential, free
+  ;; hello name). Inline meta replies over WS must use the hello
+  ;; name so peers see frames addressed to a name they know.
+  (start-stack)
+  (submit! #"(meta (teach @router (define ws-addr (cbcl) @author)))"
+           #"author")
+  (let* ((principal (map 'id    #"shr-key-7"
+                         'iss   #"shared_secret:k1"
+                         'scope (list #"agent")))
+         (state     (map 'principal principal
+                         'agent-id  #"display-bot"
+                         'dialects  '()))
+         (frame     #"(meta (query (speak? ws-addr)))")
+         (result    (cbcl-agent-ws:websocket_handle
+                      (tuple 'text frame) state)))
+    (case result
+      ((tuple frames _)
+       (case frames
+         ((cons (tuple 'binary bytes) _)
+          (let ((reply (parse! bytes)))
+            (is-equal #"teach"        (maps:get 'operation reply))
+            (is-equal #"display-bot"  (maps:get 'recipient reply))))
+         (_ (error 'no-binary-frame)))))))
+
+;; --------------------------------------------------------------------
 ;; regression: clear-inflight-for must verify sender matches the
 ;; dispatched agent before touching the in-flight row
 ;; --------------------------------------------------------------------
@@ -132,7 +201,7 @@
                          'content      (tuple 'string #"ok")
                          'params       (map #"thread"
                                             (tuple 'string receipt-id)))))
-        (cbcl-dispatcher:ack-terminal #"mallory" forged))
+        (cbcl-dispatcher:ack-terminal #"mallory" pid-b forged))
       ;; Give the cast a moment to process.
       (timer:sleep 50)
       ;; alice's counter must NOT have been decremented, and the

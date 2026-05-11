@@ -27,7 +27,9 @@
     ;; API
     (start_link 0)
     (submit 4)
-    (ack-terminal 2))
+    (submit 5)
+    (ack-terminal 2)
+    (ack-terminal 3))
   (export
     ;; gen_server callbacks
     (init 1)
@@ -51,14 +53,31 @@
 ;;   {error, no-dialect}
 ;;   {error, no-content}
 ;;   {error, capacity-exceeded}
+;;
+;; submit/4 uses the auth principal as the CBCL reply recipient for
+;; meta replies. WebSocket callers should use submit/5 to override
+;; reply-to with the registered agent-id — auth principal and
+;; agent-id can diverge (one session, one auth credential, free
+;; choice of agent-id at hello time), and replies must be addressed
+;; to the agent's hello name, not their auth identity.
 (defun submit (message bytes principal idempotency-key)
+  (submit message bytes principal idempotency-key principal))
+
+(defun submit (message bytes principal idempotency-key reply-to)
   (gen_server:call 'cbcl-dispatcher
-    (tuple 'submit message bytes principal idempotency-key)))
+    (tuple 'submit message bytes principal idempotency-key reply-to)))
 
 ;; Notify dispatcher that an agent has terminated a receipt.
+;; ack-terminal/3 takes the sender pid so the dispatcher can reject
+;; terminals coming from a stale session (e.g. an old WS pid for an
+;; agent-id that has since reconnected — same id, different pid).
+;; The /2 form is kept for back-compat and skips the pid check.
 (defun ack-terminal (agent-id message)
+  (ack-terminal agent-id 'undefined message))
+
+(defun ack-terminal (agent-id sender-pid message)
   (gen_server:cast 'cbcl-dispatcher
-    (tuple 'terminal agent-id message)))
+    (tuple 'terminal agent-id sender-pid message)))
 
 ;; --------------------------------------------------------------------
 ;; gen_server callbacks
@@ -72,9 +91,9 @@
                     'next-seq 0))))
 
 (defun handle_call
-  (((tuple 'submit message bytes principal _idem) _from state)
+  (((tuple 'submit message bytes principal _idem reply-to) _from state)
    (if (=:= (maps:get 'kind message 'undefined) 'meta-message)
-     (tuple 'reply (handle-meta message bytes principal) state)
+     (tuple 'reply (handle-meta message bytes principal reply-to) state)
      (case (derive-dialect-and-verb message)
        ((tuple 'ok dialect verb)
         (dispatch-to-agent dialect verb message bytes principal state))
@@ -84,8 +103,8 @@
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
 (defun handle_cast
-  (((tuple 'terminal agent-id message) state)
-   (clear-inflight-for agent-id message)
+  (((tuple 'terminal agent-id sender-pid message) state)
+   (clear-inflight-for agent-id sender-pid message)
    (tuple 'noreply state))
   ((_msg state)
    (tuple 'noreply state)))
@@ -101,36 +120,36 @@
 ;; meta-message handling (SPEC-009)
 ;; --------------------------------------------------------------------
 
-(defun handle-meta (message bytes principal)
+(defun handle-meta (message bytes principal reply-to)
   (case (maps:get 'operation message #"other")
-    (#"teach" (handle-teach message bytes principal))
-    (#"query" (handle-query message bytes principal))
+    (#"teach" (handle-teach message bytes principal reply-to))
+    (#"query" (handle-query message bytes principal reply-to))
     (_        (tuple 'error 'unsupported-meta))))
 
-(defun handle-teach (message bytes principal)
+(defun handle-teach (message bytes principal reply-to)
   (let ((recipient (maps:get 'recipient message 'undefined))
         (name      (maps:get 'dialect_name message 'undefined))
         (inner     (maps:get 'inner message 'undefined)))
     (cond
       ((=:= recipient (ROUTER-RECIPIENT))
-       (teach-router name inner message bytes principal))
+       (teach-router name inner message bytes principal reply-to))
       ((=:= recipient 'undefined)
        (tuple 'error 'teach-missing-recipient))
       ('true
        (forward-teach-to-agent recipient message bytes principal)))))
 
-(defun teach-router (name inner message bytes principal)
+(defun teach-router (name inner message bytes principal reply-to)
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability #"meta:teach"))
     (cbcl-storage:append-ask receipt-id seq message bytes principal)
     (case (tuple name inner)
       ((tuple 'undefined _)
-       (write-meta-reply receipt-id principal
+       (write-meta-reply receipt-id reply-to
                          (tuple 'error #"teach-missing-define-name"))
        (tuple 'ok receipt-id seq capability #"router"))
       ((tuple _ 'undefined)
-       (write-meta-reply receipt-id principal
+       (write-meta-reply receipt-id reply-to
                          (tuple 'error #"teach-missing-define-body"))
        (tuple 'ok receipt-id seq capability #"router"))
       (_
@@ -141,7 +160,7 @@
           ;; rendering of the inner define; we wrap it as a teach
           ;; addressed to each subscriber's agent-id.
           (announce-to-subscribers name)
-          (write-meta-reply receipt-id principal
+          (write-meta-reply receipt-id reply-to
                             (tuple 'ok (list (tuple #"digest" digest)
                                              (tuple #"name"   name))))
           (tuple 'ok receipt-id seq capability #"router")))))))
@@ -183,7 +202,7 @@
     ((tuple 'error 'no-agent)
      (tuple 'error 'no-agent-for-recipient))))
 
-(defun handle-query (message bytes principal)
+(defun handle-query (message bytes principal reply-to)
   ;; Slice 1 supports the `speak?` query type with a single dialect
   ;; name. Resolve against the router's store. If found, reply by
   ;; teaching the asker back the stored define. If not found, reply
@@ -196,23 +215,23 @@
     (cbcl-storage:append-ask receipt-id seq message bytes principal)
     (cond
       ((=/= qtype #"speak?")
-       (write-meta-reply receipt-id principal
+       (write-meta-reply receipt-id reply-to
                          (tuple 'error #"unsupported-query-type"))
        (tuple 'ok receipt-id seq capability #"router"))
       ((=:= dname 'undefined)
-       (write-meta-reply receipt-id principal
+       (write-meta-reply receipt-id reply-to
                          (tuple 'error #"query-missing-dialect-name"))
        (tuple 'ok receipt-id seq capability #"router"))
       ('true
        (case (cbcl-dialect-store:resolve-name dname)
          ((tuple 'error 'not-found)
-          (write-meta-reply receipt-id principal
+          (write-meta-reply receipt-id reply-to
                             (tuple 'error #"router-does-not-speak"))
           (tuple 'ok receipt-id seq capability #"router"))
          ((tuple 'ok digest)
           (case (cbcl-dialect-store:fetch digest)
             ((tuple 'ok row)
-             (write-teach-back receipt-id principal row)
+             (write-teach-back receipt-id reply-to row)
              (tuple 'ok receipt-id seq capability #"router")))))))))
 
 ;; --------------------------------------------------------------------
@@ -428,15 +447,33 @@
          (iolist_to_binary (list prefix kw suffix))))
       (_ bytes))))
 
-(defun clear-inflight-for (sender-aid message)
+(defun clear-inflight-for (sender-aid sender-pid message)
   ;; A terminal frame echoes the receipt id back in `:thread`. We use
   ;; it to drop the in-flight row and decrement the dispatched
-  ;; agent's counter — but only if the sender is the agent we
-  ;; actually dispatched to. Otherwise a connected agent that
-  ;; learned a receipt id (e.g. via its own ingress submission)
-  ;; could forge a terminal echoing that thread and corrupt the
-  ;; load accounting / thread-affinity of the agent who genuinely
-  ;; owns the work.
+  ;; agent's counter — but only if the sender matches the row AND
+  ;; that row represents work owned by the agent's current session.
+  ;; Three guards:
+  ;;
+  ;;   1. Sender agent-id must match the row's dispatched-aid.
+  ;;      Otherwise a connected agent that learned a receipt id
+  ;;      could forge a terminal echoing that thread to corrupt
+  ;;      another agent's load accounting.
+  ;;
+  ;;   2. Sender pid must match the row's dispatched-pid (when the
+  ;;      sender pid is known). Otherwise a fake terminal from a
+  ;;      different pid of the same agent-id would still match.
+  ;;
+  ;;   3. The agent's CURRENT pid in the registry must equal the
+  ;;      row's dispatched-pid. Without this, a late terminal from
+  ;;      a stale session (agent reconnected — same agent-id, new
+  ;;      pid; old receipt still queued at the old pid) would pass
+  ;;      checks 1+2 and decrement the NEW session's counter, which
+  ;;      no longer represents the old work. The old session's
+  ;;      counter was reset to 0 at reconnect; its in-flight rows
+  ;;      are orphaned and should be skipped here.
+  ;;
+  ;; sender-pid = undefined disables the pid checks (for the legacy
+  ;; ack-terminal/2 path; current callers use /3 with self()).
   (let* ((inner  (maps:get 'message message message))
          (params (maps:get 'params inner
                            (maps:get 'params message #m())))
@@ -449,13 +486,22 @@
        (case (ets:lookup 'cbcl-inflight thread)
          (() 'ok)
          ((cons row _)
-          (let ((dispatched-aid (element 3 row)))
-            (case (=:= dispatched-aid sender-aid)
+          (let ((dispatched-aid (element 3 row))
+                (dispatched-pid (element 4 row)))
+            (case (and (=:= dispatched-aid sender-aid)
+                       (orelse (=:= sender-pid 'undefined)
+                               (=:= dispatched-pid sender-pid))
+                       (current-session? dispatched-aid dispatched-pid))
               ('true
                (ets:delete 'cbcl-inflight thread)
                (cbcl-agent-registry:decr-inflight dispatched-aid))
-              ('false
-               ;; Sender mismatch — ignore. The legitimate handler
-               ;; will eventually send its own terminal or be
-               ;; cleaned up via DOWN on disconnect.
-               'ok)))))))))
+              ('false 'ok)))))))))
+
+(defun current-session? (agent-id dispatched-pid)
+  ;; True iff the agent is still registered with the same pid that
+  ;; received this dispatch. After a reconnect the registry holds a
+  ;; new pid; old in-flight rows pointing to the dead session are
+  ;; orphans and must not touch the new session's load counter.
+  (case (cbcl-agent-registry:find-by-id agent-id)
+    ((tuple 'ok _aid current-pid) (=:= current-pid dispatched-pid))
+    (_ 'false)))
