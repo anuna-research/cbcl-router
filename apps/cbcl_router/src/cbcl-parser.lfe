@@ -213,6 +213,20 @@
      (map 'kind      'meta-message
           'operation #"subscribe"
           'pattern   pattern))
+    ;; (meta (unsubscribe)) — SPEC-009 slice 3. Drop the agent's
+    ;; subscription explicitly without disconnecting. Pattern is
+    ;; implicit (the agent's single registered subscription).
+    ((cons (tuple 'symbol #"unsubscribe") '())
+     (map 'kind      'meta-message
+          'operation #"unsubscribe"))
+    ;; (meta (query (list))) — SPEC-009 slice 3. Enumerate known
+    ;; dialects. No name parameter; the router returns every dialect
+    ;; in its store.
+    ((cons (tuple 'symbol #"query")
+           (cons (cons (tuple 'symbol #"list") '()) '()))
+     (map 'kind         'meta-message
+          'operation    #"query"
+          'query_type   #"list"))
     ((cons (tuple 'symbol #"query") (cons inner '()))
      (map 'kind      'meta-message
           'operation #"query"

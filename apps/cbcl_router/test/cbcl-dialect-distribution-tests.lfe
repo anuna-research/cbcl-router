@@ -482,6 +482,48 @@
     (is-equal #"router-does-not-speak" reason)))
 
 ;; --------------------------------------------------------------------
+;; SPEC-009 slice 3 — cbcl-router dialect, list query, unsubscribe op
+;; --------------------------------------------------------------------
+
+(deftest slice-3-query-list-returns-known-dialect-names
+  (start-stack)
+  ;; Teach two dialects so list has multiple rows.
+  (submit! #"(meta (teach @router (define foo (cbcl) @author)))" #"prod-a")
+  (submit! #"(meta (teach @router (define bar (cbcl) @author)))" #"prod-b")
+  (let* ((result  (submit! #"(meta (query (list)))" #"asker"))
+         (receipt (ok-receipt result))
+         (reply   (parse-reply receipt))
+         (params  (maps:get 'params reply))
+         (names   (param-str params #"names")))
+    (is-equal #"meta:query" (ok-capability result))
+    (is-equal (tuple 'string #"ok") (maps:get 'content reply))
+    (is (is_binary names))
+    (is (=/= 'nomatch (binary:match names #"foo")))
+    (is (=/= 'nomatch (binary:match names #"bar")))))
+
+(deftest slice-3-meta-unsubscribe-parses
+  ;; The wire form `(meta (unsubscribe))` must round-trip through the
+  ;; parser to `{operation: "unsubscribe"}` so the WS layer's
+  ;; handle-meta dispatch picks it up.
+  (let ((parsed (cbcl-parser:parse-message #"(meta (unsubscribe))")))
+    (case parsed
+      ((tuple 'ok msg)
+       (is-equal 'meta-message (maps:get 'kind msg))
+       (is-equal #"unsubscribe" (maps:get 'operation msg)))
+      (other
+       (error (tuple 'unsubscribe-parse-failed other))))))
+
+(deftest slice-3-bundled-cbcl-router-dialect-taught
+  (start-stack)
+  (cbcl-router-app:teach-bundled-cbcl-router-dialect)
+  (case (cbcl-dialect-store:resolve-name #"cbcl-router")
+    ((tuple 'ok digest)
+     (is (is_binary digest))
+     (is (> (byte_size digest) 0)))
+    (other
+     (error (tuple 'cbcl-router-dialect-not-taught other)))))
+
+;; --------------------------------------------------------------------
 ;; fixture + helpers
 ;; --------------------------------------------------------------------
 

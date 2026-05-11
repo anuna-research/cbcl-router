@@ -203,10 +203,9 @@
      (tuple 'error 'no-agent-for-recipient))))
 
 (defun handle-query (message bytes principal reply-to)
-  ;; Slice 1 supports the `speak?` query type with a single dialect
-  ;; name. Resolve against the router's store. If found, reply by
-  ;; teaching the asker back the stored define. If not found, reply
-  ;; with an error indicating the router doesn't speak it.
+  ;; SPEC-009 slice 1 supports the `speak?` query type with a single
+  ;; dialect name. Slice 3 adds `list` for enumeration. Resolve against
+  ;; the router's store.
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability #"meta:query")
@@ -214,6 +213,9 @@
          (dname      (maps:get 'dialect_name message 'undefined)))
     (cbcl-storage:append-ask receipt-id seq message bytes principal)
     (cond
+      ((=:= qtype #"list")
+       (handle-query-list receipt-id reply-to)
+       (tuple 'ok receipt-id seq capability #"router"))
       ((=/= qtype #"speak?")
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"unsupported-query-type"))
@@ -233,6 +235,18 @@
             ((tuple 'ok row)
              (write-teach-back receipt-id reply-to row)
              (tuple 'ok receipt-id seq capability #"router")))))))))
+
+(defun handle-query-list (receipt-id reply-to)
+  ;; Reply with a space-separated list of every dialect name in the
+  ;; store. Simple shape so it rides the existing write-meta-reply
+  ;; key=value renderer. A richer response (digest, principal,
+  ;; registered-at per row) can grow later — start with the names so
+  ;; agents can immediately drive `speak?` against the returned set.
+  (let* ((rows  (cbcl-dialect-store:list-all))
+         (names (lists:map (lambda (r) (element 2 r)) rows))
+         (joined (iolist_to_binary (lists:join #" " names))))
+    (write-meta-reply receipt-id reply-to
+                      (tuple 'ok (list (tuple #"names" joined))))))
 
 ;; --------------------------------------------------------------------
 ;; agent dispatch (non-meta dialect-wrapped frames)
