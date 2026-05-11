@@ -513,16 +513,6 @@
       (other
        (error (tuple 'unsubscribe-parse-failed other))))))
 
-(deftest slice-3-bundled-cbcl-router-dialect-taught
-  (start-stack)
-  (cbcl-router-app:teach-bundled-cbcl-router-dialect)
-  (case (cbcl-dialect-store:resolve-name #"cbcl-router")
-    ((tuple 'ok digest)
-     (is (is_binary digest))
-     (is (> (byte_size digest) 0)))
-    (other
-     (error (tuple 'cbcl-router-dialect-not-taught other)))))
-
 ;; --------------------------------------------------------------------
 ;; fixture + helpers
 ;; --------------------------------------------------------------------

@@ -7,8 +7,7 @@
   (behaviour application)
   (export
     (start 2)
-    (stop 1)
-    (teach-bundled-cbcl-router-dialect 0)))
+    (stop 1)))
 
 ;; --------------------------------------------------------------------
 ;; application callbacks
@@ -60,12 +59,6 @@
        ;; parser_backend=lfe and the NIF was never loaded by another caller,
        ;; cbcl_erl:versions/0 raises nif_not_loaded — caught and skipped.
        (log-cbcl-erl-identity)
-       ;; SPEC-009 slice 3: teach the bundled cbcl-router dialect into
-       ;; the dialect store so subscribers (and `speak? cbcl-router`
-       ;; queries) discover the router's own protocol surface. Best-
-       ;; effort: a missing or malformed file is logged and the boot
-       ;; continues.
-       (teach-bundled-cbcl-router-dialect)
        ;; Bootstrap admin must be registered before accepting requests (REQ-013).
        (case (cbcl-auth-shell-bootstrap-admin:init)
          ('ok
@@ -133,59 +126,6 @@
               (_ #"unavailable"))))
     (b (when (is_binary b)) b)
     (_ #"unavailable")))
-
-;; SPEC-009 slice 3. Read `priv/dialects/cbcl-router.cbcl`, wrap as a
-;; `(meta (teach @router ...))` so the parser produces the same shape
-;; the dispatcher's teach path consumes, and call the store directly.
-;; Best-effort: any failure logs at warning and boot continues — a
-;; missing dialect file only means the cbcl-router protocol surface
-;; is not pre-published; agents can still teach it themselves.
-(defun teach-bundled-cbcl-router-dialect ()
-  (case (bundled-dialect-path)
-    ((tuple 'ok path)
-     (case (file:read_file path)
-       ((tuple 'ok define-bytes)
-        (teach-bundled-dialect-bytes define-bytes))
-       ((tuple 'error reason)
-        (logger:warning "bundled cbcl-router dialect not loaded path=~s reason=~p"
-                        (list path reason)))))
-    ((tuple 'error reason)
-     (logger:warning "bundled cbcl-router dialect priv_dir unavailable: ~p"
-                     (list reason)))))
-
-(defun bundled-dialect-path ()
-  (case (code:priv_dir 'cbcl_router)
-    ((tuple 'error reason)
-     (tuple 'error reason))
-    (priv-dir (when (is_list priv-dir))
-     (tuple 'ok (filename:join
-                  (list priv-dir "dialects" "cbcl-router.cbcl"))))
-    (other
-     (tuple 'error (tuple 'unexpected-priv-dir other)))))
-
-(defun teach-bundled-dialect-bytes (define-bytes)
-  (let ((wrapped (iolist_to_binary
-                   (list #"(meta (teach @router " define-bytes #"))"))))
-    (case (cbcl-parser:parse-message wrapped)
-      ((tuple 'ok msg)
-       (let ((name  (maps:get 'dialect_name msg 'undefined))
-             (inner (maps:get 'inner msg 'undefined)))
-         (case (tuple name inner)
-           ((tuple 'undefined _)
-            (logger:warning "bundled cbcl-router dialect missing name" '()))
-           ((tuple _ 'undefined)
-            (logger:warning "bundled cbcl-router dialect missing body" '()))
-           (_
-            (case (cbcl-dialect-store:teach name inner #"router")
-              ((tuple 'ok digest)
-               (logger:info "bundled cbcl-router dialect taught name=~s digest=~s"
-                            (list name digest)))
-              (other
-               (logger:warning "bundled cbcl-router dialect teach failed: ~p"
-                               (list other))))))))
-      ((tuple 'error reason)
-       (logger:warning "bundled cbcl-router dialect parse failed: ~p"
-                       (list reason))))))
 
 (defun stop (_state)
   (cowboy:stop_listener 'cbcl-router-http)
