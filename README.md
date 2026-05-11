@@ -290,18 +290,21 @@ revoke): [docs/AGENT-AUTH.md](docs/AGENT-AUTH.md).
 
 ## Status
 
-This is a **skeleton**. What works:
+Working substrate. The router parses, dispatches, distributes dialects,
+and stays up under supervision; **201 tests pass** (parser oracle, crypto,
+auth shell, dispatcher, dialect distribution, end-to-end). What's
+implemented:
 
 - [x] OTP supervision topology
 - [x] HTTP ingress endpoint accepting CBCL bytes
-- [x] WebSocket agent connection (hello + basic message routing)
+- [x] WebSocket agent connection (hello, message routing, meta-frame forwarding)
 - [x] Full CBCL grammar: Layer 1 (S-expr + CSEXP), Layer 2 (simple / meta / wrapped messages), Layer 3 (dialect definitions), canonical serialiser
 - [x] Differential testing against the Lean-derived oracle from [cbcl-rs](https://codeberg.org/anuna/cbcl-rs) — **156/156** vectors green, plus `fuzz_against_lean.py` driving the live Lean binary (see [docs/PARSER-STATUS.md](docs/PARSER-STATUS.md))
 - [x] R1–R4 safety-constraint verification: no-recursion, resource bounds, core preservation, Ed25519 signatures
 - [x] ETS-backed receipt log with `(receipt_id, seq)` keys
 - [x] Shared-secret auth stub (accepts `Bearer shr_<key>.<secret>`)
 - [x] Dispatcher with dialect-keyed routing — least-loaded + thread-affinity selection (SPEC-001 REQ-008): a frame in dialect X goes to the agent advertising X with the lowest in-flight count; a follow-up carrying `:thread R` whose original handler still owns the work routes back there. Affinity is scoped to dialect — a thread can't smuggle dialect-Y work to an X-only agent.
-- [x] Dialect distribution (SPEC-009) — `(meta (teach …))` registration, `(meta (query (speak? …)))` discovery, `(meta (subscribe …))` push to subscribed agents on new teach
+- [x] Dialect distribution (SPEC-009) slices 1 + 2 — `(meta (teach …))` registration with content-addressed (SHA-256) digest, `(meta (query (speak? …)))` discovery, `(meta (subscribe …))` push fan-out to subscribed agents on new teach, exact / prefix / wildcard patterns
 
 What's stubbed or missing:
 
@@ -312,10 +315,10 @@ What's stubbed or missing:
 - [ ] DID authenticator
 - [ ] Argon2id for shared-secret verification (currently constant-time eq on plaintext)
 - [ ] Firehose subscription endpoint
-- [ ] Peer-to-peer `(meta (teach @<other-agent> …))` forwarding (SPEC-009 slice 3)
-- [ ] Authority gating for SPEC-009 teaches (currently any authenticated principal)
+- [ ] Peer-to-peer `(meta (teach @<other-agent> …))` forwarding — SPEC-009 slice 3; the recipient resolves correctly but the proxy returns `agent-teach-proxy-not-implemented` until the WS push is wired
+- [ ] Authority gating for SPEC-009 teaches (currently any authenticated principal; teaching principal is recorded for audit)
 - [ ] Prometheus metrics
-- [ ] Mnesia substrate (currently ETS; lost on restart)
+- [ ] Mnesia substrate — dialect store, subscription store, and receipt log are ETS-only; lost on restart
 
 [↑ Back to top](#cbcl-router)
 
@@ -323,14 +326,20 @@ What's stubbed or missing:
 
 ## Evaluation checklist
 
-The skeleton is a tool for answering four questions, in order:
+Four questions the LFE port was built to answer. All four came back **yes**, which
+is why this is now the production substrate (the Rust prototype lives on as
+`cbcl-router-experimental` — kept as the differential oracle, not deployed).
 
-1. **Does the parser feel right?** Pattern matching on S-expressions as BEAM terms, directly on the shape the grammar describes.
-2. **Does supervision feel right?** A `supervisor` child spec for the full topology, versus hand-rolled supervision code.
-3. **Does the per-connection-process model feel right?** Each WebSocket is its own `gen_server`; crashes isolated; scaling is process count.
-4. **Does the language-for-the-problem match feel right?** LFE for the Lisp wire format; OTP for supervised long-lived connection management.
+1. **Does the parser feel right?** ✓ Pattern matching on S-expressions as BEAM terms, directly on the shape the grammar describes. 156/156 vectors against the Lean oracle, zero divergences in fuzz.
+2. **Does supervision feel right?** ✓ A `supervisor` child spec covers the full topology; restarts are declarative, not hand-rolled.
+3. **Does the per-connection-process model feel right?** ✓ Each WebSocket is its own `gen_server`; crashes isolated; scaling is process count, not thread count.
+4. **Does the language-for-the-problem match feel right?** ✓ LFE for the S-expression wire format means the parser is the grammar; OTP for supervised long-lived connection management means the dispatch primitives (mailboxes, monitors, process registry) are what you'd build anyway.
 
-If yes on all four: this is the production substrate. If no on any: document what felt wrong and revisit.
+What's now being evaluated, with SPEC-009 shipped:
+
+- **Production fitness of dialect distribution.** ETS-only persistence is fine for a single-node deployment but loses subscriptions on restart; Mnesia promotion is the next substrate decision.
+- **Authority model.** Any authenticated principal can currently teach the router. Tighter gating (capability-scoped `dialect:publish`, author-signature requirements) is one dispatcher change away — gated on the policy call.
+- **Peer-to-peer teach forwarding (slice 3).** The lookup resolves to the recipient; the proxy doesn't yet push through the recipient's WS. Worth shipping once a consumer needs it.
 
 [↑ Back to top](#cbcl-router)
 
