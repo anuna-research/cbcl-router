@@ -2,6 +2,7 @@
 /rebar.lock
 /*.beam
 /erl_crash.dump
+/rebar3.crashdump
 .rebar3/
 .DS_Store
 /logs/
