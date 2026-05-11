@@ -222,7 +222,8 @@ POST returns **immediately** after dispatch. Reply is asynchronous, retrieved vi
 - [x] **Full CBCL grammar** — Layer 1 (S-expr + CSEXP), Layer 2, Layer 3, canonical serialiser
 - [x] **156/156 against the Lean reference** + fuzz harness against the live binary
 - [x] **R1–R4 safety-constraint verification** — no-recursion, resource bounds, core preservation, Ed25519 signatures
-- [x] ETS-backed receipt log, shared-secret auth, capability-keyed dispatch
+- [x] ETS-backed receipt log, shared-secret auth, dialect-keyed dispatch
+- [x] **Dialect distribution (SPEC-009)** — `(meta (teach @router …))` registers, `(meta (query (speak? X)))` discovers, `(meta (subscribe …))` pushes new teaches to subscribed agents
 - [x] Deployed on Fly.io (`cbcl-lfe.anuna.io`)
 
 Commits tell the story: `3c12a34` CSEXP · `36f2d8e` dialects · `f65b386` R1–R4 · `1c76951` pipeline · `22fb92c` fuzz.
@@ -237,7 +238,7 @@ Commits tell the story: `3c12a34` CSEXP · `36f2d8e` dialects · `f65b386` R1–
 - [ ] JWT + DID authenticators (SPEC-004)
 - [ ] Argon2id for shared-secret verification
 - [ ] Firehose subscription endpoint
-- [ ] Dialect gossip
+- [ ] Peer-to-peer `(meta (teach @<other-agent> …))` forwarding (SPEC-009 slice 3)
 - [ ] Prometheus metrics
 - [ ] Mnesia substrate (currently ETS; lost on restart)
 
