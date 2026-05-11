@@ -31,6 +31,7 @@
     (register 4)
     (deregister 1)
     (select-agent 1)
+    (find-by-id 1)
     (agent-speaks? 2)
     (incr-inflight 1)
     (decr-inflight 1)
@@ -100,6 +101,16 @@
   (case (ets:lookup (TABLE) agent-id)
     (() 'false)
     ((cons row _) (lists:member dialect (element 5 row)))))
+
+;; Direct lookup by agent-id. Returns {ok, AgentId, AgentPid} or
+;; {error, no-agent}. Used by the dispatcher's peer-teach path,
+;; where the recipient of `(meta (teach @bob ...))` is an agent
+;; identifier — distinct from select-agent/1 which routes by
+;; advertised dialect.
+(defun find-by-id (agent-id)
+  (case (ets:lookup (TABLE) agent-id)
+    (()           (tuple 'error 'no-agent))
+    ((cons row _) (tuple 'ok (element 1 row) (element 2 row)))))
 
 (defun list-agents ()
   (gen_server:call 'cbcl-agent-registry 'list))

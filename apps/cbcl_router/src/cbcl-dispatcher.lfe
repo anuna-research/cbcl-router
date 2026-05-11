@@ -167,10 +167,17 @@
     (erlang:send pid (tuple 'push-teach frame))))
 
 (defun forward-teach-to-agent (recipient _message _bytes _principal)
-  ;; Proxy `(meta (teach @<agent> ...))` to the named agent. Slice 2
-  ;; will implement push-to-WebSocket here; for now signal that the
-  ;; capability exists but is not yet wired.
-  (case (cbcl-agent-registry:select-agent recipient)
+  ;; Proxy `(meta (teach @<agent-id> ...))` to the named agent.
+  ;; Recipient is an agent identifier, not a dialect — look it up
+  ;; directly by id. (Using select-agent/1 here would search by
+  ;; advertised dialect and either miss connected agents that don't
+  ;; happen to advertise a dialect named after themselves, or hit
+  ;; the wrong agent if some unrelated one advertises a dialect with
+  ;; that name.)
+  ;;
+  ;; Slice 3 will implement push-to-WebSocket here; for now signal
+  ;; that the capability exists but is not yet wired.
+  (case (cbcl-agent-registry:find-by-id recipient)
     ((tuple 'ok _agent-id _agent-pid)
      (tuple 'error #"agent-teach-proxy-not-implemented"))
     ((tuple 'error 'no-agent)
@@ -421,12 +428,15 @@
          (iolist_to_binary (list prefix kw suffix))))
       (_ bytes))))
 
-(defun clear-inflight-for (_agent-id message)
-  ;; A terminal frame echoes the receipt id back in `:thread`. Use it
-  ;; to drop the in-flight row and decrement the dispatched agent's
-  ;; counter so least-loaded selection sees the agent freed up.
-  ;; The agent-id from the cast is advisory — we trust the inflight
-  ;; row's agent-id (which is what we incremented at dispatch time).
+(defun clear-inflight-for (sender-aid message)
+  ;; A terminal frame echoes the receipt id back in `:thread`. We use
+  ;; it to drop the in-flight row and decrement the dispatched
+  ;; agent's counter — but only if the sender is the agent we
+  ;; actually dispatched to. Otherwise a connected agent that
+  ;; learned a receipt id (e.g. via its own ingress submission)
+  ;; could forge a terminal echoing that thread and corrupt the
+  ;; load accounting / thread-affinity of the agent who genuinely
+  ;; owns the work.
   (let* ((inner  (maps:get 'message message message))
          (params (maps:get 'params inner
                            (maps:get 'params message #m())))
@@ -440,5 +450,12 @@
          (() 'ok)
          ((cons row _)
           (let ((dispatched-aid (element 3 row)))
-            (ets:delete 'cbcl-inflight thread)
-            (cbcl-agent-registry:decr-inflight dispatched-aid))))))))
+            (case (=:= dispatched-aid sender-aid)
+              ('true
+               (ets:delete 'cbcl-inflight thread)
+               (cbcl-agent-registry:decr-inflight dispatched-aid))
+              ('false
+               ;; Sender mismatch — ignore. The legitimate handler
+               ;; will eventually send its own terminal or be
+               ;; cleaned up via DOWN on disconnect.
+               'ok)))))))))

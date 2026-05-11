@@ -106,6 +106,76 @@
     (exit sub-pid 'normal)))
 
 ;; --------------------------------------------------------------------
+;; regression: clear-inflight-for must verify sender matches the
+;; dispatched agent before touching the in-flight row
+;; --------------------------------------------------------------------
+
+(deftest terminal-from-wrong-agent-does-not-clear-inflight
+  ;; Agent A is dispatched receipt R. Agent B (a separate session
+  ;; that learned R somehow) sends a terminal echoing :thread R.
+  ;; B's terminal must not delete A's in-flight row or decrement
+  ;; A's counter — load accounting and thread affinity for A would
+  ;; otherwise corrupt.
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-a (spawn (lambda () (recorder-loop test-pid 'a))))
+         (pid-b (spawn (lambda () (recorder-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"alice" pid-a #"princ-a" (list #"dx"))
+    (cbcl-agent-registry:register #"mallory" pid-b #"princ-m" (list #"dy"))
+    (let* ((r1 (submit! #"(lang dx (ask @any \"go\"))" #"prod"))
+           (receipt-id (ok-receipt r1)))
+      (is-equal #"alice" (ok-dispatched-to r1))
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"alice"))
+      ;; Mallory sends a reply echoing alice's receipt.
+      (let ((forged (map 'kind 'simple-message
+                         'performative #"reply"
+                         'content      (tuple 'string #"ok")
+                         'params       (map #"thread"
+                                            (tuple 'string receipt-id)))))
+        (cbcl-dispatcher:ack-terminal #"mallory" forged))
+      ;; Give the cast a moment to process.
+      (timer:sleep 50)
+      ;; alice's counter must NOT have been decremented, and the
+      ;; in-flight row must still exist so affinity still works.
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"alice"))
+      (case (ets:lookup 'cbcl-inflight receipt-id)
+        (() (error 'inflight-row-illegally-cleared))
+        (_  'ok)))
+    (exit pid-a 'normal)
+    (exit pid-b 'normal)))
+
+;; --------------------------------------------------------------------
+;; regression: peer-teach lookup must be by agent-id, not dialect
+;; --------------------------------------------------------------------
+
+(deftest peer-teach-resolves-recipient-by-agent-id
+  ;; (meta (teach @bob ...)) targets an agent identifier. Resolving
+  ;; via select-agent/1 (which searches by dialect) would either:
+  ;;   - miss agent bob if he doesn't happen to advertise a dialect
+  ;;     literally named "bob", OR
+  ;;   - hit a different agent that advertises a dialect named "bob".
+  ;; Either is wrong. find-by-id/1 fixes both directions.
+  (start-stack)
+  (let* ((test-pid (self))
+         (bob-pid  (spawn (lambda () (recorder-loop test-pid 'bob))))
+         ;; carol advertises a dialect literally named "bob" — the
+         ;; classic confused-deputy: she must not be selected as the
+         ;; recipient of teach @bob.
+         (carol-pid (spawn (lambda () (recorder-loop test-pid 'carol)))))
+    (cbcl-agent-registry:register #"bob"   bob-pid   #"p1" (list #"chat"))
+    (cbcl-agent-registry:register #"carol" carol-pid #"p2" (list #"bob"))
+    ;; Peer-teach to @bob — should reach the not-implemented stub
+    ;; (proving bob was resolved) rather than no-agent-for-recipient.
+    (let* ((teach-bytes
+             #"(meta (teach @bob (define peer-test (cbcl) @author)))")
+           (result (submit! teach-bytes #"author")))
+      (case result
+        ((tuple 'error #"agent-teach-proxy-not-implemented") 'ok)
+        (other (error (tuple 'unexpected-peer-teach-result other)))))
+    (exit bob-pid   'normal)
+    (exit carol-pid 'normal)))
+
+;; --------------------------------------------------------------------
 ;; regressions: P1 bare-string render, P2 affinity dialect boundary,
 ;; P2 re-register preserves in-flight count
 ;; --------------------------------------------------------------------
