@@ -228,13 +228,22 @@
      (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
 
 (defun resolve-target (dialect message)
-  ;; Thread affinity first, then fall back to least-loaded.
+  ;; Thread affinity first, then fall back to least-loaded. The
+  ;; affinity target must still advertise the inbound frame's
+  ;; dialect — a producer threading a follow-up in dialect Y for a
+  ;; receipt originally handled in dialect X would otherwise smuggle
+  ;; dialect-Y work to an X-only agent that can't perform it.
   (case (thread-affinity-target message)
-    ((tuple 'ok aid apid) (tuple 'ok aid apid))
-    ('miss
-     (case (cbcl-agent-registry:select-agent dialect)
-       ((tuple 'ok aid apid)       (tuple 'ok aid apid))
-       ((tuple 'error 'no-agent)   'no-agent)))))
+    ((tuple 'ok aid apid)
+     (case (cbcl-agent-registry:agent-speaks? aid dialect)
+       ('true  (tuple 'ok aid apid))
+       ('false (least-loaded-target dialect))))
+    ('miss (least-loaded-target dialect))))
+
+(defun least-loaded-target (dialect)
+  (case (cbcl-agent-registry:select-agent dialect)
+    ((tuple 'ok aid apid)     (tuple 'ok aid apid))
+    ((tuple 'error 'no-agent) 'no-agent)))
 
 (defun thread-affinity-target (message)
   (let* ((inner  (maps:get 'message message message))

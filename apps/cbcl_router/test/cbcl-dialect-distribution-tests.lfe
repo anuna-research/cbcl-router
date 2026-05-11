@@ -106,6 +106,74 @@
     (exit sub-pid 'normal)))
 
 ;; --------------------------------------------------------------------
+;; regressions: P1 bare-string render, P2 affinity dialect boundary,
+;; P2 re-register preserves in-flight count
+;; --------------------------------------------------------------------
+
+(deftest bare-string-literal-in-define-renders-as-cbcl-string
+  ;; cbcl-erl encodes Atom::Str inside dialect_def as a bare binary
+  ;; (not {string, _}). Without a binary clause in the renderer, a
+  ;; string literal like "hello" came out as <<"hello">> via
+  ;; io_lib:format, corrupting the stored body so the teach-back
+  ;; couldn't be re-parsed by consumers.
+  (start-stack)
+  (submit!
+    #"(meta (teach @router (define str-lit (cbcl) @author \"hello-world\")))"
+    #"author-1")
+  ;; A query should teach-back a body that parses cleanly. If the
+  ;; renderer corrupted it the parse fails on the stored bytes.
+  (let* ((result (submit! #"(meta (query (speak? str-lit)))" #"asker"))
+         (receipt (ok-receipt result))
+         (teach-back (parse-reply receipt)))
+    (is-equal #"teach"  (maps:get 'operation teach-back))
+    (is-equal #"str-lit" (maps:get 'dialect_name teach-back))))
+
+(deftest thread-affinity-does-not-cross-dialect-boundary
+  ;; Agent A advertises dialect-x only. A submit in dialect-x lands
+  ;; on A with receipt R. A follow-up frame in dialect-y carrying
+  ;; :thread R must NOT route to A (A can't perform dialect-y). It
+  ;; should fall through to normal selection — and with no agent
+  ;; advertising dialect-y, return capacity-exceeded rather than
+  ;; smuggling Y-work to an X-only handler.
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-x (spawn (lambda () (recorder-loop test-pid 'x)))))
+    (cbcl-agent-registry:register #"xy-x" pid-x #"princ-x" (list #"dialect-x"))
+    (let* ((r1 (submit! #"(lang dialect-x (ask @any \"go\"))" #"producer"))
+           (receipt-id (ok-receipt r1))
+           (frame2 (iolist_to_binary
+                     (list #"(lang dialect-y (ask @any \"jump\" :thread \""
+                           receipt-id #"\"))")))
+           (r2 (submit! frame2 #"producer")))
+      (is-equal #"xy-x" (ok-dispatched-to r1))
+      (case r2
+        ((tuple 'error 'capacity-exceeded) 'ok)
+        ((tuple 'ok _ _ _ dispatched)
+         (error (tuple 'affinity-leaked-cross-dialect dispatched)))))
+    (exit pid-x 'normal)))
+
+(deftest re-register-preserves-inflight-count
+  ;; SPEC-009 learn-and-re-advertise: an agent hellos again on the
+  ;; same WS session to add a newly-learned dialect. Outstanding
+  ;; in-flight asks must not be silently dropped — the counter has
+  ;; to survive the re-insert so least-loaded selection treats the
+  ;; agent honestly.
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid     (spawn (lambda () (recorder-loop test-pid 'r)))))
+    (cbcl-agent-registry:register
+      #"reg-a" pid #"princ" (list #"orig-d"))
+    ;; Drive two dispatches to bump inflight to 2.
+    (submit! #"(lang orig-d (ask @any \"work\"))" #"producer")
+    (submit! #"(lang orig-d (ask @any \"work\"))" #"producer")
+    (is-equal 2 (cbcl-agent-registry:inflight-count #"reg-a"))
+    ;; Re-hello with an extra dialect from the same pid.
+    (cbcl-agent-registry:register
+      #"reg-a" pid #"princ" (list #"orig-d" #"learned-d"))
+    (is-equal 2 (cbcl-agent-registry:inflight-count #"reg-a"))
+    (exit pid 'normal)))
+
+;; --------------------------------------------------------------------
 ;; SPEC-001 REQ-008: least-loaded dispatch + thread affinity
 ;; --------------------------------------------------------------------
 

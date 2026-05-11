@@ -31,6 +31,7 @@
     (register 4)
     (deregister 1)
     (select-agent 1)
+    (agent-speaks? 2)
     (incr-inflight 1)
     (decr-inflight 1)
     (inflight-count 1)
@@ -91,6 +92,15 @@
     (()           0)
     ((cons row _) (element (INFLIGHT-POS) row))))
 
+;; True iff the agent is registered AND advertises the given dialect.
+;; Used by the dispatcher's thread-affinity check so a follow-up frame
+;; can't smuggle dialect-Y work to an X-only agent just because it
+;; threaded an in-flight receipt.
+(defun agent-speaks? (agent-id dialect)
+  (case (ets:lookup (TABLE) agent-id)
+    (() 'false)
+    ((cons row _) (lists:member dialect (element 5 row)))))
+
 (defun list-agents ()
   (gen_server:call 'cbcl-agent-registry 'list))
 
@@ -113,17 +123,55 @@
 (defun handle_call
   (((tuple 'register agent-id pid principal dialects)
     _from state)
-   (let ((ref (erlang:monitor 'process pid)))
-     (ets:insert (TABLE)
-       (tuple agent-id pid principal ref dialects 0))
-     (tuple 'reply 'ok
-            (maps:update_with 'monitors
-              (lambda (m) (maps:put ref agent-id m))
-              state))))
+   (tuple 'reply 'ok (do-register agent-id pid principal dialects state)))
   (('list _from state)
    (tuple 'reply (ets:tab2list (TABLE)) state))
   ((_ _from state)
    (tuple 'reply (tuple 'error 'unknown) state)))
+
+;; Register flavours:
+;;   1. New agent-id: monitor pid, insert with inflight=0.
+;;   2. Same agent-id, same pid (SPEC-009 learn-and-re-advertise on
+;;      the same WS session): preserve monitor + in-flight count,
+;;      update only dialects/principal. Resetting the counter here
+;;      would make least-loaded routing treat a busy agent as idle
+;;      and later terminal decrements would have nothing to undo.
+;;   3. Same agent-id, different pid (reconnect): drop the old
+;;      monitor, attach a new one, reset inflight=0 — outstanding
+;;      asks via the dead pid are no longer ours to track.
+(defun do-register (agent-id pid principal dialects state)
+  (case (ets:lookup (TABLE) agent-id)
+    (()
+     (let ((ref (erlang:monitor 'process pid)))
+       (ets:insert (TABLE)
+         (tuple agent-id pid principal ref dialects 0))
+       (add-monitor ref agent-id state)))
+    ((cons row _)
+     (let ((old-pid   (element 2 row))
+           (old-ref   (element 4 row))
+           (old-count (element (INFLIGHT-POS) row)))
+       (case (=:= old-pid pid)
+         ('true
+          (ets:insert (TABLE)
+            (tuple agent-id pid principal old-ref dialects old-count))
+          state)
+         ('false
+          (erlang:demonitor old-ref (list 'flush))
+          (let ((new-ref (erlang:monitor 'process pid)))
+            (ets:insert (TABLE)
+              (tuple agent-id pid principal new-ref dialects 0))
+            (swap-monitor old-ref new-ref agent-id state))))))))
+
+(defun add-monitor (ref agent-id state)
+  (maps:update_with 'monitors
+    (lambda (m) (maps:put ref agent-id m))
+    state))
+
+(defun swap-monitor (old-ref new-ref agent-id state)
+  (let* ((m  (maps:get 'monitors state (map)))
+         (m1 (maps:remove old-ref m))
+         (m2 (maps:put new-ref agent-id m1)))
+    (maps:put 'monitors m2 state)))
 
 (defun handle_cast
   (((tuple 'deregister agent-id) state)
