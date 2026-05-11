@@ -222,7 +222,7 @@ POST returns **immediately** after dispatch. Reply is asynchronous, retrieved vi
 - [x] **Full CBCL grammar** — Layer 1 (S-expr + CSEXP), Layer 2, Layer 3, canonical serialiser
 - [x] **156/156 against the Lean reference** + fuzz harness against the live binary
 - [x] **R1–R4 safety-constraint verification** — no-recursion, resource bounds, core preservation, Ed25519 signatures
-- [x] ETS-backed receipt log, shared-secret auth, dialect-keyed dispatch
+- [x] ETS-backed receipt log, shared-secret auth, dialect-keyed dispatch with least-loaded + thread-affinity selection (SPEC-001 REQ-008)
 - [x] **Dialect distribution (SPEC-009)** — `(meta (teach @router …))` registers, `(meta (query (speak? X)))` discovers, `(meta (subscribe …))` pushes new teaches to subscribed agents
 - [x] Deployed on Fly.io (`cbcl-lfe.anuna.io`)
 

@@ -261,7 +261,7 @@ Requires:
 ```bash
 rebar3 compile                    # compile LFE + Erlang + Ristretto NIF
 rebar3 shell                      # interactive development
-rebar3 eunit                      # run unit tests (~188 cases)
+rebar3 eunit                      # run unit tests (~200 cases)
 rebar3 as prod release            # production release
 ```
 
@@ -300,7 +300,7 @@ This is a **skeleton**. What works:
 - [x] R1–R4 safety-constraint verification: no-recursion, resource bounds, core preservation, Ed25519 signatures
 - [x] ETS-backed receipt log with `(receipt_id, seq)` keys
 - [x] Shared-secret auth stub (accepts `Bearer shr_<key>.<secret>`)
-- [x] Dispatcher with dialect-keyed routing
+- [x] Dispatcher with dialect-keyed routing — least-loaded + thread-affinity selection (SPEC-001 REQ-008): a frame in dialect X goes to the agent advertising X with the lowest in-flight count; a follow-up carrying `:thread R` whose original handler still owns the work routes back there. Affinity is scoped to dialect — a thread can't smuggle dialect-Y work to an X-only agent.
 - [x] Dialect distribution (SPEC-009) — `(meta (teach …))` registration, `(meta (query (speak? …)))` discovery, `(meta (subscribe …))` push to subscribed agents on new teach
 
 What's stubbed or missing:
