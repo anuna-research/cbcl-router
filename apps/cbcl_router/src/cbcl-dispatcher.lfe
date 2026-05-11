@@ -2,17 +2,24 @@
 ;;;;
 ;;;; Responsibilities:
 ;;;;   - Accept submissions from cbcl-ingress-handler
-;;;;   - Select an agent for the capability (least-loaded + RR)
-;;;;   - Send dispatch-ask to that agent's process
+;;;;   - Handle CBCL meta-messages addressed to the substrate (the
+;;;;     router) — SPEC-009 dialect distribution. Specifically:
+;;;;       * (meta (teach @router (define ...)))
+;;;;         → store the inner define in cbcl-dialect-store
+;;;;       * (meta (teach @<agent> (define ...)))
+;;;;         → forward to the agent via normal agent dispatch
+;;;;       * (meta (query (speak? <name>)))
+;;;;         → reply (meta (teach @<asker> (define <name> ...))) if
+;;;;           the router has it; reply error otherwise
+;;;;   - For non-meta dialect-wrapped frames, select an agent that
+;;;;     advertises the dialect and forward
 ;;;;   - Track in-flight work → visibility deadlines → redispatch on
-;;;;     disconnect or timeout
+;;;;     disconnect or timeout (TODO)
 ;;;;
-;;;; Current shape: single dispatcher process holding all state in
-;;;; its gen_server state + a small ETS table for in-flight asks.
-;;;;
-;;;; TODO(per-capability-supervisor): move to per-capability
-;;;; sub-supervisors once the shape is validated. This will give each
-;;;; capability its own FIFO queue and restart policy (SPEC-001 REQ-011).
+;;;; SPEC-009 collapse: routing matches on dialect identity, not on
+;;;; `<dialect>:<verb>` capability strings. The `capability` field in
+;;;; responses is kept as `<dialect>:<verb>` for client compatibility
+;;;; but is derived from the frame, not looked up in the registry.
 
 (defmodule cbcl-dispatcher
   (behaviour gen_server)
@@ -30,6 +37,8 @@
     (terminate 2)
     (code_change 3)))
 
+(defun ROUTER-RECIPIENT () #"router")
+
 ;; --------------------------------------------------------------------
 ;; API
 ;; --------------------------------------------------------------------
@@ -37,10 +46,10 @@
 (defun start_link ()
   (gen_server:start_link (tuple 'local 'cbcl-dispatcher) (MODULE) '() '()))
 
-;; Submit an ask. Returns one of:
+;; Submit an ask or meta-message. Returns one of:
 ;;   {ok, ReceiptId, Seq, Capability, DispatchedTo}
-;;   {error, unknown-dialect}
-;;   {error, forbidden}
+;;   {error, no-dialect}
+;;   {error, no-content}
 ;;   {error, capacity-exceeded}
 (defun submit (message bytes principal idempotency-key)
   (gen_server:call 'cbcl-dispatcher
@@ -64,23 +73,13 @@
 
 (defun handle_call
   (((tuple 'submit message bytes principal _idem) _from state)
-   (case (derive-capability message)
-     ((tuple 'ok capability)
-      (case (cbcl-agent-registry:select-agent capability)
-        ((tuple 'ok agent-id agent-pid)
-         (let* ((receipt-id (generate-receipt-id))
-                (seq        0))
-           (cbcl-storage:append-ask receipt-id seq message bytes principal)
-           (ets:insert 'cbcl-inflight
-             (tuple receipt-id capability agent-id agent-pid (erlang:monotonic_time)))
-           (send-dispatch agent-pid receipt-id bytes)
-           (tuple 'reply
-                  (tuple 'ok receipt-id seq capability agent-id)
-                  state)))
-        ((tuple 'error 'no-agent)
-         (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
-     ((tuple 'error reason)
-      (tuple 'reply (tuple 'error reason) state))))
+   (if (=:= (maps:get 'kind message 'undefined) 'meta-message)
+     (tuple 'reply (handle-meta message bytes principal) state)
+     (case (derive-dialect-and-verb message)
+       ((tuple 'ok dialect verb)
+        (dispatch-to-agent dialect verb message bytes principal state))
+       ((tuple 'error reason)
+        (tuple 'reply (tuple 'error reason) state)))))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
@@ -99,13 +98,215 @@
 (defun code_change (_old-vsn state _extra) (tuple 'ok state))
 
 ;; --------------------------------------------------------------------
+;; meta-message handling (SPEC-009)
+;; --------------------------------------------------------------------
+
+(defun handle-meta (message bytes principal)
+  (case (maps:get 'operation message #"other")
+    (#"teach" (handle-teach message bytes principal))
+    (#"query" (handle-query message bytes principal))
+    (_        (tuple 'error 'unsupported-meta))))
+
+(defun handle-teach (message bytes principal)
+  (let ((recipient (maps:get 'recipient message 'undefined))
+        (name      (maps:get 'dialect_name message 'undefined))
+        (inner     (maps:get 'inner message 'undefined)))
+    (cond
+      ((=:= recipient (ROUTER-RECIPIENT))
+       (teach-router name inner message bytes principal))
+      ((=:= recipient 'undefined)
+       (tuple 'error 'teach-missing-recipient))
+      ('true
+       (forward-teach-to-agent recipient message bytes principal)))))
+
+(defun teach-router (name inner message bytes principal)
+  (let* ((receipt-id (generate-receipt-id))
+         (seq        0)
+         (capability #"meta:teach"))
+    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (case (tuple name inner)
+      ((tuple 'undefined _)
+       (write-meta-reply receipt-id principal
+                         (tuple 'error #"teach-missing-define-name"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      ((tuple _ 'undefined)
+       (write-meta-reply receipt-id principal
+                         (tuple 'error #"teach-missing-define-body"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      (_
+       (case (cbcl-dialect-store:teach name inner principal)
+         ((tuple 'ok digest)
+          ;; SPEC-009 slice 2: announce to subscribers whose pattern
+          ;; matches the new dialect name. The store keeps a canonical
+          ;; rendering of the inner define; we wrap it as a teach
+          ;; addressed to each subscriber's agent-id.
+          (announce-to-subscribers name)
+          (write-meta-reply receipt-id principal
+                            (tuple 'ok (list (tuple #"digest" digest)
+                                             (tuple #"name"   name))))
+          (tuple 'ok receipt-id seq capability #"router")))))))
+
+(defun announce-to-subscribers (name)
+  (case (cbcl-dialect-store:resolve-name name)
+    ((tuple 'error 'not-found) 'ok)   ;; should never happen — just stored
+    ((tuple 'ok digest)
+     (case (cbcl-dialect-store:fetch digest)
+       ((tuple 'error 'not-found) 'ok)
+       ((tuple 'ok row)
+        (let ((define-bytes (element 4 row)))
+          (lists:foreach
+            (lambda (sub)
+              (push-teach-to-subscriber
+                (element 1 sub) (element 2 sub) define-bytes))
+            (cbcl-subscription-store:matching name))))))))
+
+(defun push-teach-to-subscriber (agent-id pid define-bytes)
+  (let ((frame (iolist_to_binary
+                 (list #"(meta (teach @" agent-id #" "
+                       define-bytes #"))"))))
+    (erlang:send pid (tuple 'push-teach frame))))
+
+(defun forward-teach-to-agent (recipient _message _bytes _principal)
+  ;; Proxy `(meta (teach @<agent> ...))` to the named agent. Slice 2
+  ;; will implement push-to-WebSocket here; for now signal that the
+  ;; capability exists but is not yet wired.
+  (case (cbcl-agent-registry:select-agent recipient)
+    ((tuple 'ok _agent-id _agent-pid)
+     (tuple 'error #"agent-teach-proxy-not-implemented"))
+    ((tuple 'error 'no-agent)
+     (tuple 'error 'no-agent-for-recipient))))
+
+(defun handle-query (message bytes principal)
+  ;; Slice 1 supports the `speak?` query type with a single dialect
+  ;; name. Resolve against the router's store. If found, reply by
+  ;; teaching the asker back the stored define. If not found, reply
+  ;; with an error indicating the router doesn't speak it.
+  (let* ((receipt-id (generate-receipt-id))
+         (seq        0)
+         (capability #"meta:query")
+         (qtype      (maps:get 'query_type message 'undefined))
+         (dname      (maps:get 'dialect_name message 'undefined)))
+    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (cond
+      ((=/= qtype #"speak?")
+       (write-meta-reply receipt-id principal
+                         (tuple 'error #"unsupported-query-type"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      ((=:= dname 'undefined)
+       (write-meta-reply receipt-id principal
+                         (tuple 'error #"query-missing-dialect-name"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      ('true
+       (case (cbcl-dialect-store:resolve-name dname)
+         ((tuple 'error 'not-found)
+          (write-meta-reply receipt-id principal
+                            (tuple 'error #"router-does-not-speak"))
+          (tuple 'ok receipt-id seq capability #"router"))
+         ((tuple 'ok digest)
+          (case (cbcl-dialect-store:fetch digest)
+            ((tuple 'ok row)
+             (write-teach-back receipt-id principal row)
+             (tuple 'ok receipt-id seq capability #"router")))))))))
+
+;; --------------------------------------------------------------------
+;; agent dispatch (non-meta dialect-wrapped frames)
+;; --------------------------------------------------------------------
+
+(defun dispatch-to-agent (dialect verb message bytes principal state)
+  (case (cbcl-agent-registry:select-agent dialect)
+    ((tuple 'ok agent-id agent-pid)
+     (let* ((receipt-id (generate-receipt-id))
+            (seq        0)
+            (capability (join-capability dialect verb)))
+       (cbcl-storage:append-ask receipt-id seq message bytes principal)
+       (ets:insert 'cbcl-inflight
+         (tuple receipt-id capability agent-id agent-pid (erlang:monotonic_time)))
+       (send-dispatch agent-pid receipt-id bytes)
+       (tuple 'reply
+              (tuple 'ok receipt-id seq capability agent-id)
+              state)))
+    ((tuple 'error 'no-agent)
+     (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
+
+;; --------------------------------------------------------------------
+;; reply synthesis
+;; --------------------------------------------------------------------
+
+;; Plain reply for control/error responses: (reply @<asker> "<status>" :k v ...).
+(defun write-meta-reply (receipt-id asker result)
+  (let* ((status (case result
+                   ((tuple 'ok _)    #"ok")
+                   ((tuple 'error _) #"error")))
+         (kvs    (case result
+                   ((tuple 'ok params)    params)
+                   ((tuple 'error reason) (list (tuple #"reason" reason)))))
+         (kvs+   (cons (tuple #"thread" receipt-id) kvs))
+         (params-ast (params-as-ast kvs+))
+         (message    (map 'kind         'simple-message
+                          'performative #"reply"
+                          'recipient    asker
+                          'content      (tuple 'string status)
+                          'params       params-ast))
+         (bytes      (render-reply-bytes asker status kvs+)))
+    (cbcl-storage:append-terminal 'reply message bytes)))
+
+;; Answer (meta (query (speak? X))) by teaching the stored define back.
+;; The body field of the row is already canonical bytes from the store.
+(defun write-teach-back (receipt-id asker row)
+  (let* ((define-bytes (element 4 row))
+         (bytes        (iolist_to_binary
+                         (list #"(meta (teach @" asker #" "
+                               define-bytes #"))")))
+         (message      (map 'kind         'meta-message
+                            'operation    #"teach"
+                            'recipient    asker
+                            'inner        (element 3 row)
+                            'dialect_name (element 2 row)
+                            'params       (map #"thread"
+                                               (tuple 'string receipt-id)))))
+    (cbcl-storage:append-terminal 'reply message bytes)))
+
+(defun render-reply-bytes (recipient status kvs)
+  (let ((kvs-iol (lists:map
+                   (lambda (kv)
+                     (iolist_to_binary
+                       (list #" :" (element 1 kv)
+                             #" \"" (escape-string (element 2 kv)) #"\"")))
+                   kvs)))
+    (iolist_to_binary
+      (list #"(reply @" recipient #" \"" status #"\"" kvs-iol #")"))))
+
+(defun escape-string (v)
+  (let ((bin (cond
+               ((is_binary v)  v)
+               ((is_integer v) (integer_to_binary v))
+               ('true          (iolist_to_binary (io_lib:format "~p" (list v)))))))
+    (binary:replace
+      (binary:replace bin #"\\" #"\\\\" (list 'global))
+      #"\"" #"\\\"" (list 'global))))
+
+(defun params-as-ast (kvs)
+  (maps:from_list
+    (lists:map
+      (lambda (kv)
+        (let ((v (element 2 kv)))
+          (tuple (element 1 kv)
+                 (cond
+                   ((is_binary v)  (tuple 'string v))
+                   ((is_integer v) (tuple 'integer v))
+                   ('true          (tuple 'string
+                                          (iolist_to_binary
+                                            (io_lib:format "~p" (list v)))))))))
+      kvs)))
+
+;; --------------------------------------------------------------------
 ;; helpers
 ;; --------------------------------------------------------------------
 
-(defun derive-capability (message)
-  ;; SPEC-001 convention: capability = "<dialect>:<verb>". The verb is
-  ;; the message content (e.g. "run" in `(ask @router "run" ...)`),
-  ;; not the performative (`ask`).
+(defun derive-dialect-and-verb (message)
+  ;; The frame must be dialect-wrapped (`(lang <name> (perf ...))`).
+  ;; Verb is the simple-message content (the second positional in
+  ;; `(perf @x "verb" ...)`), not the performative.
   (let* ((dialect (maps:get 'dialect message 'undefined))
          (inner   (maps:get 'message message (map)))
          (content (maps:get 'content inner 'undefined)))
@@ -115,9 +316,12 @@
       ((tuple _ 'undefined)
        (tuple 'error 'no-content))
       ((tuple d (tuple 'string verb))
-       (tuple 'ok (iolist_to_binary (list d #":" verb))))
+       (tuple 'ok d verb))
       (_
        (tuple 'error 'verb-not-string)))))
+
+(defun join-capability (dialect verb)
+  (iolist_to_binary (list dialect #":" verb)))
 
 (defun generate-receipt-id ()
   (let ((rand (crypto:strong_rand_bytes 8)))

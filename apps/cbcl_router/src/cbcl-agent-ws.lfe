@@ -19,12 +19,14 @@
     (websocket_info 2)
     (terminate 3)))
 
-;; State is a map: #{principal, agent-id, capabilities, dialects}
+;; State is a map: #{principal, agent-id, dialects}
+;; SPEC-009: capability and dialect are collapsed — an agent
+;; declares the dialects it can perform and the dispatcher routes
+;; frames by dialect identity.
 
 (defun new-state (principal)
   (map 'principal    principal
        'agent-id     'undefined
-       'capabilities '()
        'dialects     '()))
 
 ;; --------------------------------------------------------------------
@@ -59,6 +61,11 @@
    (logger:info "websocket_info dispatch-ask: receipt=~s" (list receipt-id))
    ;; Cowboy 2.x: {Commands, State} where Commands is a list of frames.
    (tuple (list (tuple 'binary ask-bytes)) state))
+  (((tuple 'push-teach bytes) state)
+   ;; SPEC-009 slice 2: a dialect the agent subscribed to was just
+   ;; taught to the router. Send the teach frame through verbatim so
+   ;; the agent can parse the inner define and install.
+   (tuple (list (tuple 'binary bytes)) state))
   ((info state)
    (logger:info "websocket_info other: ~p" (list info))
    (tuple 'ok state)))
@@ -87,32 +94,57 @@
   ;; For `(lang X (perf @router "verb" :kw val ...))` the dialect-
   ;; message is unwrapped into message; its :message holds the
   ;; simple-message. When the frame is `(lang ..)` we descend.
-  (let ((inner (maps:get 'message message message)))
-    (let ((performative (maps:get 'performative inner 'undefined))
-          (content      (maps:get 'content      inner 'undefined)))
-      (case performative
-        (#"tell"
-         (case content
-           ((tuple 'string #"hello")     (handle-hello inner state))
-           ((tuple 'string #"progress")  (handle-tell inner bytes state))
-           ((tuple 'string #"heartbeat") (tuple 'ok state))
-           (_                             (tuple 'ok state))))
-        (#"reply"  (handle-terminal 'reply inner bytes state))
-        (#"error"  (handle-terminal 'error inner bytes state))
-        (_         (tuple 'ok state))))))
+  ;; SPEC-009 slice 2: a meta-message subscribes the agent's WS pid
+  ;; for dialect-push announcements — must be handled here (not at
+  ;; the dispatcher) because we need the connected pid.
+  (case (maps:get 'kind message 'unknown)
+    ('meta-message (handle-meta message state))
+    (_
+     (let ((inner (maps:get 'message message message)))
+       (let ((performative (maps:get 'performative inner 'undefined))
+             (content      (maps:get 'content      inner 'undefined)))
+         (case performative
+           (#"tell"
+            (case content
+              ((tuple 'string #"hello")     (handle-hello inner state))
+              ((tuple 'string #"progress")  (handle-tell inner bytes state))
+              ((tuple 'string #"heartbeat") (tuple 'ok state))
+              (_                             (tuple 'ok state))))
+           (#"reply"  (handle-terminal 'reply inner bytes state))
+           (#"error"  (handle-terminal 'error inner bytes state))
+           (_         (tuple 'ok state))))))))
+
+(defun handle-meta (message state)
+  ;; Subscribe is the only meta op the agent-ws handles directly —
+  ;; it has to live here to capture the WS pid. Everything else
+  ;; (teach, query) flows through the dispatcher.
+  (case (maps:get 'operation message 'undefined)
+    (#"subscribe" (handle-subscribe message state))
+    (_            (tuple 'ok state))))
+
+(defun handle-subscribe (message state)
+  (let ((agent-id (maps:get 'agent-id state 'undefined))
+        (pattern  (maps:get 'pattern message #"*")))
+    (case agent-id
+      ('undefined
+       ;; subscribe before hello — keep alive but ignore.
+       (tuple 'ok state))
+      (_
+       (cbcl-subscription-store:subscribe agent-id (self) pattern)
+       (tuple 'ok state)))))
 
 (defun handle-hello (message state)
+  ;; SPEC-009: hello carries `dialects` only. Older clients sending
+  ;; `capabilities` have that field silently ignored — the dispatcher
+  ;; no longer routes on per-verb capability strings.
   (let* ((params       (maps:get 'params message (map)))
          (agent-id     (unwrap-string (maps:get #"agent-id" params #"unknown")))
-         (capabilities (unwrap-list   (maps:get #"capabilities" params '())))
          (dialects     (unwrap-list   (maps:get #"dialects" params '())))
          (principal    (maps:get 'principal state 'undefined)))
-    (cbcl-agent-registry:register agent-id (self) principal
-                                  capabilities dialects)
+    (cbcl-agent-registry:register agent-id (self) principal dialects)
     (tuple 'ok (maps:merge state
-                 (map 'agent-id     agent-id
-                      'capabilities capabilities
-                      'dialects     dialects)))))
+                 (map 'agent-id agent-id
+                      'dialects dialects)))))
 
 ;; Unwrap AST-tagged string/list back to raw values.
 (defun unwrap-string

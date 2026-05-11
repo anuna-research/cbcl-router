@@ -1,0 +1,44 @@
+;;;; Minimal canonical CBCL renderer for the LFE-shape SExpr AST that
+;;;; cbcl-erl produces inside `dialect_def`. Used to canonicalise the
+;;;; inner `(define ...)` form so SPEC-009 digests are stable
+;;;; content-addresses (identical definitions → identical digest)
+;;;; regardless of source whitespace.
+;;;;
+;;;; This is a stop-gap: cbcl-erl does not yet expose a canonical
+;;;; serializer. When it does, replace this with that call.
+;;;;
+;;;; AST shape (mirrors what nif->lfe-meta sees):
+;;;;   - {symbol, Bin}    -> Bin
+;;;;   - {string, Bin}    -> "<escaped>"
+;;;;   - {integer, N}     -> integer_to_binary
+;;;;   - {float, F}       -> io_lib:format("~p")
+;;;;   - {boolean, true}  -> "true"
+;;;;   - {boolean, false} -> "false"
+;;;;   - bare cons-list   -> "(" + join(" ") + ")"
+;;;;   - {list, [...]}    -> same (the tagged form is also accepted
+;;;;                         for tolerance against nif-content->ast
+;;;;                         which uses the cons-'list form)
+
+(defmodule cbcl-sexpr-render
+  (export (render 1)))
+
+(defun render
+  (((tuple 'symbol s))    s)
+  (((tuple 'string s))    (iolist_to_binary (list #"\"" (escape s) #"\"")))
+  (((tuple 'integer n))   (integer_to_binary n))
+  (((tuple 'float f))     (iolist_to_binary (io_lib:format "~p" (list f))))
+  (((tuple 'boolean 'true))  #"true")
+  (((tuple 'boolean 'false)) #"false")
+  (((cons 'list items))   (render-list items))
+  ((items) (when (is_list items)) (render-list items))
+  ((other) (iolist_to_binary (io_lib:format "~p" (list other)))))
+
+(defun render-list (items)
+  (let ((rendered (lists:map #'render/1 items)))
+    (iolist_to_binary
+      (list #"(" (lists:join #" " rendered) #")"))))
+
+(defun escape (b)
+  (binary:replace
+    (binary:replace b #"\\" #"\\\\" (list 'global))
+    #"\"" #"\\\"" (list 'global)))
