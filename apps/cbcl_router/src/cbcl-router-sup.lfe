@@ -112,6 +112,24 @@
                  'type     'worker
                  'modules  (list 'cbcl-storage))
 
+            ;; Dialect store: content-addressed registry of CBCL
+            ;; dialects published by agents (SPEC-009).
+            (map 'id       'cbcl-dialect-store
+                 'start    (tuple 'cbcl-dialect-store 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-dialect-store))
+
+            ;; Subscription store: tracks agents subscribed to dialect
+            ;; announcements (SPEC-009 slice 2).
+            (map 'id       'cbcl-subscription-store
+                 'start    (tuple 'cbcl-subscription-store 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-subscription-store))
+
             ;; Dispatcher: receives asks, selects an agent, forwards.
             (map 'id       'cbcl-dispatcher
                  'start    (tuple 'cbcl-dispatcher 'start_link (list))

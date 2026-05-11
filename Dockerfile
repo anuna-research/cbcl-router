@@ -11,6 +11,7 @@ FROM erlang:28-slim AS builder
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
         ca-certificates curl git \
+        build-essential \
         libsodium-dev pkg-config \
  && rm -rf /var/lib/apt/lists/*
 
@@ -27,11 +28,16 @@ RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs \
  && /root/.cargo/bin/rustc --version
 ENV PATH="/root/.cargo/bin:${PATH}"
 
+# enacl 1.2.1's NIF entry passes a wrong-typed unload fn; Debian trixie's
+# GCC promotes -Wincompatible-pointer-types to an error by default. We're
+# pinned to enacl 1.x (see rebar.config), so demote it to a warning.
+ENV CFLAGS="-Wno-error=incompatible-pointer-types"
+
 WORKDIR /build
 
 # SPEC-008 REQ-004: pinned cbcl-rs revision. The SHA below MUST match
 # cbcl-rs.sha at the repo root — a build-time check below enforces it.
-ARG CBCL_RS_SHA=5bf1ae8546eb91c9c693e129468de2419f670536
+ARG CBCL_RS_SHA=693e3c15f518b9a861ac7485dcb794cee276d274
 ENV CBCL_RS_PATH=/build/cbcl-rs
 RUN git clone --quiet https://codeberg.org/anuna/cbcl-rs.git "${CBCL_RS_PATH}" \
  && git -C "${CBCL_RS_PATH}" checkout --quiet "${CBCL_RS_SHA}"

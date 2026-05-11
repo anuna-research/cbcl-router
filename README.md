@@ -102,7 +102,7 @@ Every message crossing the boundary is:
 
 - **Authenticated** — bearer tokens at `/ingress/v1/messages` and `/agent/v1`. No anonymous traffic reaches agents.
 - **Canonicalised** — the parser rejects malformed CBCL and rewrites every accepted message into a canonical byte form. No "smuggle an interpretation difference past the parser" attacks.
-- **Capability-scoped** — producers submit asks to a `<dialect>:<verb>` capability; the router routes to whichever agent claimed that capability. Producers can't address a specific agent by name, and agents only see messages for capabilities they explicitly registered. Adding a new producer doesn't grant new agent access; adding a new agent doesn't widen the producer's reach.
+- **Capability-scoped** — capability ≡ dialect. An agent declares the dialects it can perform; the router routes any frame in that dialect to a matching agent. Producers can't address a specific agent by name, and agents only see messages for dialects they explicitly registered. Adding a new producer doesn't grant new agent access; adding a new agent doesn't widen the producer's reach. (The `<dialect>:<verb>` string is still surfaced in receipt metadata for callers, but routing matches on dialect identity.)
 - **Audited** — every ask and reply is appended to a per-receipt log (`GET /receipts/:id`). Attribution (who submitted, which agent replied, when) is built in.
 - **Resource-bounded** — R1–R3 invariants (depth, expansion size, verification time) cap how much work any single message can force from an agent's process. Verified in this LFE port against 32 Lean-derived vectors, alongside R4 (Ed25519 signatures).
 - **Shape-validated** — R5 (planned) checks that messages conform to their declared dialect before dispatch, rejecting schema mismatches at the boundary rather than inside agent code.
@@ -118,10 +118,12 @@ Practical consequence: a Slack bridge can accept arbitrary user input without gr
   │  ┌────────────────────────────────────────────────────┐  │
   │  │  cbcl-router-sup  (one_for_one supervisor)         │  │
   │  │                                                    │  │
-  │  │   ├── cbcl-agent-registry  (gen_server + ETS)      │  │
-  │  │   ├── cbcl-dispatcher      (gen_server per cap)    │  │
-  │  │   ├── cbcl-storage         (ETS for now; mnesia)   │  │
-  │  │   └── cbcl-http-listener   (cowboy supervisor)     │  │
+  │  │   ├── cbcl-agent-registry      (gen_server + ETS)  │  │
+  │  │   ├── cbcl-dispatcher          (gen_server)        │  │
+  │  │   ├── cbcl-storage             (ETS; mnesia later) │  │
+  │  │   ├── cbcl-dialect-store       (SPEC-009 dialects) │  │
+  │  │   ├── cbcl-subscription-store  (SPEC-009 push)     │  │
+  │  │   └── cbcl-http-listener       (cowboy supervisor) │  │
   │  │        │                                           │  │
   │  │        ├── /ingress/v1/messages                    │  │
   │  │        │   └── cbcl-ingress-handler                │  │
@@ -134,6 +136,16 @@ Practical consequence: a Slack bridge can accept arbitrary user input without gr
 ```
 
 Every agent connection is one BEAM process (~4 KB). A WebSocket disconnect kills that process; the dispatcher learns via registry monitor. No hand-rolled "supervisor" module — OTP does this natively.
+
+### Dialect distribution (SPEC-009)
+
+CBCL is self-extending: agents can introduce new dialects at runtime. The router is the substrate that distributes them, using cbcl-rs's existing meta-message grammar — no router-namespaced verbs.
+
+- `(meta (teach @router (define <name> …)))` — a producer teaches the router a dialect. Stored content-addressed (SHA-256 of canonical form); reply carries `:digest :name`.
+- `(meta (query (speak? <name>)))` — a consumer asks "do you speak X?". The reply is itself a `teach` back if the router has it — natural one-round-trip.
+- `(meta (subscribe (speak? <pattern>)))` — a consumer declares forward-looking interest. The router pushes any future teach matching `<pattern>` (exact / `<prefix>*` / `*`) to the WebSocket pid. Subscriptions auto-evict on disconnect via process monitor.
+
+Subscribing is itself a capability declaration: "I'd like to become capable of X when it shows up". An agent connecting fresh can subscribe, receive the teach, install whatever the inner `(define …)` implies, then update its `dialects` advertisement — discovery and capability acquisition without ops involvement. See [specs/SPEC-009-dialect-distribution.md](specs/SPEC-009-dialect-distribution.md).
 
 ### Request flow — one `/ingress/v1/messages` POST
 
@@ -199,18 +211,22 @@ cbcl-lfe-router/
 │   │   ├── cbcl_router.app.src           OTP application manifest
 │   │   ├── cbcl-router-app.lfe           application behaviour
 │   │   ├── cbcl-router-sup.lfe           top-level supervisor
-│   │   ├── cbcl-parser.lfe               Layer 1–3 parser + canonical serialiser
+│   │   ├── cbcl-parser.lfe               LFE facade over cbcl-erl NIF (cbcl-rs)
 │   │   ├── cbcl-csexp.lfe                RFC 9804 CSEXP parser
 │   │   ├── cbcl-vector-diff.lfe          differential harness + pipeline evaluator
 │   │   ├── cbcl-ingress-handler.lfe      HTTP POST /ingress/v1/messages
 │   │   ├── cbcl-agent-ws.lfe             WebSocket /agent/v1
-│   │   ├── cbcl-dispatcher.lfe           capability → agent routing
+│   │   ├── cbcl-dispatcher.lfe           dialect → agent routing + meta dispatch
 │   │   ├── cbcl-agent-registry.lfe       connected-agent tracking
 │   │   ├── cbcl-storage.lfe              receipt log (ETS for now)
+│   │   ├── cbcl-dialect-store.lfe        SPEC-009 content-addressed dialect registry
+│   │   ├── cbcl-subscription-store.lfe   SPEC-009 push-subscription registry
+│   │   ├── cbcl-sexpr-render.lfe         canonical SExpr renderer (digest input)
 │   │   ├── cbcl-auth.lfe                 shared-secret auth stub
 │   │   └── cbcl-health-handler.lfe       /healthz + /readyz
 │   └── test/
-│       └── cbcl-parser-tests.lfe         parser differential tests
+│       ├── cbcl-parser-tests.lfe                  parser differential tests
+│       └── cbcl-dialect-distribution-tests.lfe    SPEC-009 e2e (teach/query/subscribe)
 ├── config/
 │   └── sys.config                        runtime config
 ├── scripts/
@@ -245,7 +261,7 @@ Requires:
 ```bash
 rebar3 compile                    # compile LFE + Erlang + Ristretto NIF
 rebar3 shell                      # interactive development
-rebar3 eunit                      # run unit tests (~180 cases)
+rebar3 eunit                      # run unit tests (~200 cases)
 rebar3 as prod release            # production release
 ```
 
@@ -284,7 +300,8 @@ This is a **skeleton**. What works:
 - [x] R1–R4 safety-constraint verification: no-recursion, resource bounds, core preservation, Ed25519 signatures
 - [x] ETS-backed receipt log with `(receipt_id, seq)` keys
 - [x] Shared-secret auth stub (accepts `Bearer shr_<key>.<secret>`)
-- [x] Dispatcher with capability-keyed in-memory queue
+- [x] Dispatcher with dialect-keyed routing — least-loaded + thread-affinity selection (SPEC-001 REQ-008): a frame in dialect X goes to the agent advertising X with the lowest in-flight count; a follow-up carrying `:thread R` whose original handler still owns the work routes back there. Affinity is scoped to dialect — a thread can't smuggle dialect-Y work to an X-only agent.
+- [x] Dialect distribution (SPEC-009) — `(meta (teach …))` registration, `(meta (query (speak? …)))` discovery, `(meta (subscribe …))` push to subscribed agents on new teach
 
 What's stubbed or missing:
 
@@ -295,7 +312,8 @@ What's stubbed or missing:
 - [ ] DID authenticator
 - [ ] Argon2id for shared-secret verification (currently constant-time eq on plaintext)
 - [ ] Firehose subscription endpoint
-- [ ] Dialect gossip
+- [ ] Peer-to-peer `(meta (teach @<other-agent> …))` forwarding (SPEC-009 slice 3)
+- [ ] Authority gating for SPEC-009 teaches (currently any authenticated principal)
 - [ ] Prometheus metrics
 - [ ] Mnesia substrate (currently ETS; lost on restart)
 

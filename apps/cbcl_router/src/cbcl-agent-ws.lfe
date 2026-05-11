@@ -19,12 +19,14 @@
     (websocket_info 2)
     (terminate 3)))
 
-;; State is a map: #{principal, agent-id, capabilities, dialects}
+;; State is a map: #{principal, agent-id, dialects}
+;; SPEC-009: capability and dialect are collapsed — an agent
+;; declares the dialects it can perform and the dispatcher routes
+;; frames by dialect identity.
 
 (defun new-state (principal)
   (map 'principal    principal
        'agent-id     'undefined
-       'capabilities '()
        'dialects     '()))
 
 ;; --------------------------------------------------------------------
@@ -59,6 +61,11 @@
    (logger:info "websocket_info dispatch-ask: receipt=~s" (list receipt-id))
    ;; Cowboy 2.x: {Commands, State} where Commands is a list of frames.
    (tuple (list (tuple 'binary ask-bytes)) state))
+  (((tuple 'push-teach bytes) state)
+   ;; SPEC-009 slice 2: a dialect the agent subscribed to was just
+   ;; taught to the router. Send the teach frame through verbatim so
+   ;; the agent can parse the inner define and install.
+   (tuple (list (tuple 'binary bytes)) state))
   ((info state)
    (logger:info "websocket_info other: ~p" (list info))
    (tuple 'ok state)))
@@ -87,36 +94,112 @@
   ;; For `(lang X (perf @router "verb" :kw val ...))` the dialect-
   ;; message is unwrapped into message; its :message holds the
   ;; simple-message. When the frame is `(lang ..)` we descend.
-  (let ((inner (maps:get 'message message message)))
-    (let ((performative (maps:get 'performative inner 'undefined))
-          (content      (maps:get 'content      inner 'undefined)))
-      (case performative
-        (#"tell"
-         (case content
-           ((tuple 'string #"hello")     (handle-hello inner state))
-           ((tuple 'string #"progress")  (handle-tell inner bytes state))
-           ((tuple 'string #"heartbeat") (tuple 'ok state))
-           (_                             (tuple 'ok state))))
-        (#"reply"  (handle-terminal 'reply inner bytes state))
-        (#"error"  (handle-terminal 'error inner bytes state))
-        (_         (tuple 'ok state))))))
+  ;; SPEC-009 slice 2: a meta-message subscribes the agent's WS pid
+  ;; for dialect-push announcements — must be handled here (not at
+  ;; the dispatcher) because we need the connected pid.
+  (case (maps:get 'kind message 'unknown)
+    ('meta-message (handle-meta message bytes state))
+    (_
+     (let ((inner (maps:get 'message message message)))
+       (let ((performative (maps:get 'performative inner 'undefined))
+             (content      (maps:get 'content      inner 'undefined)))
+         (case performative
+           (#"tell"
+            (case content
+              ((tuple 'string #"hello")     (handle-hello inner state))
+              ((tuple 'string #"progress")  (handle-tell inner bytes state))
+              ((tuple 'string #"heartbeat") (tuple 'ok state))
+              (_                             (tuple 'ok state))))
+           (#"reply"  (handle-terminal 'reply inner bytes state))
+           (#"error"  (handle-terminal 'error inner bytes state))
+           (_         (tuple 'ok state))))))))
+
+(defun handle-meta (message bytes state)
+  ;; Subscribe is special — it must live here to capture the WS pid
+  ;; (the subscription store needs the pid to push frames back).
+  ;; Every other meta op (teach, query, define) flows through the
+  ;; dispatcher so it can run against the dialect store / receipt log.
+  (case (maps:get 'operation message 'undefined)
+    (#"subscribe" (handle-subscribe message state))
+    (_            (forward-to-dispatcher message bytes state))))
+
+(defun forward-to-dispatcher (message bytes state)
+  ;; The dispatcher handles meta-teach / meta-query synchronously
+  ;; against the dialect store and writes both the ask and the
+  ;; synthesised reply into the receipt log before returning. To
+  ;; keep the WebSocket flow self-contained (no separate HTTP poll
+  ;; required), collect the reply bytes from storage and emit them
+  ;; back as WS frames in the same turn.
+  ;;
+  ;; Reply addressing: the auth principal and the agent's
+  ;; self-chosen hello name can diverge (one session, one
+  ;; credential, free choice of agent-id). Subscription pushes use
+  ;; agent-id as the recipient; inline meta replies must do the
+  ;; same, otherwise the agent receives `(reply @<principal-id> ...)`
+  ;; addressed to an identity its peers don't know.
+  (let* ((principal (maps:get 'principal state 'undefined))
+         (agent-id  (maps:get 'agent-id  state 'undefined))
+         (reply-to  (case agent-id
+                      ('undefined principal)
+                      (id         id))))
+    (case (catch (cbcl-dispatcher:submit message bytes principal
+                                          #"ws-meta" reply-to))
+      ((tuple 'ok receipt-id _seq _cap _to)
+       (case (collect-reply-bytes receipt-id)
+         (() (tuple 'ok state))
+         (frames
+          (tuple (lists:map (lambda (b) (tuple 'binary b)) frames)
+                 state))))
+      (_ (tuple 'ok state)))))
+
+(defun collect-reply-bytes (receipt-id)
+  ;; Pull every non-ask row for the receipt, ordered by seq. For
+  ;; router-handled meta verbs that's exactly the synthesised reply
+  ;; (one row); a future multi-frame reply (e.g. streaming) would
+  ;; surface here automatically.
+  (case (cbcl-storage:get-receipt receipt-id)
+    ((tuple 'ok rows)
+     (let ((sorted (lists:keysort 1 rows)))
+       (lists:filtermap
+         (lambda (row)
+           (case (element 2 row)
+             ('ask 'false)
+             (_    (tuple 'true (element 3 row)))))
+         sorted)))
+    (_ '())))
+
+(defun handle-subscribe (message state)
+  (let ((agent-id (maps:get 'agent-id state 'undefined))
+        (pattern  (maps:get 'pattern message #"*")))
+    (case agent-id
+      ('undefined
+       ;; subscribe before hello — keep alive but ignore.
+       (tuple 'ok state))
+      (_
+       (cbcl-subscription-store:subscribe agent-id (self) pattern)
+       (tuple 'ok state)))))
 
 (defun handle-hello (message state)
+  ;; SPEC-009: hello carries `dialects` only. Older clients sending
+  ;; `capabilities` have that field silently ignored — the dispatcher
+  ;; no longer routes on per-verb capability strings.
   (let* ((params       (maps:get 'params message (map)))
          (agent-id     (unwrap-string (maps:get #"agent-id" params #"unknown")))
-         (capabilities (unwrap-list   (maps:get #"capabilities" params '())))
          (dialects     (unwrap-list   (maps:get #"dialects" params '())))
          (principal    (maps:get 'principal state 'undefined)))
-    (cbcl-agent-registry:register agent-id (self) principal
-                                  capabilities dialects)
+    (cbcl-agent-registry:register agent-id (self) principal dialects)
     (tuple 'ok (maps:merge state
-                 (map 'agent-id     agent-id
-                      'capabilities capabilities
-                      'dialects     dialects)))))
+                 (map 'agent-id agent-id
+                      'dialects dialects)))))
 
-;; Unwrap AST-tagged string/list back to raw values.
+;; Unwrap AST-tagged string-or-symbol/list back to raw values.
+;; cbcl-erl tags `(arena-v1 ...)` items as {symbol, ...} and
+;; `("arena-v1" ...)` items as {string, ...}. Both should produce the
+;; same binary so register stores routable dialect names regardless of
+;; whether the client quoted them.
 (defun unwrap-string
   (((tuple 'string b)) b)
+  (((tuple 'symbol b)) b)
   ((other) other))
 
 (defun unwrap-list
@@ -130,8 +213,12 @@
 
 (defun handle-terminal (kind message bytes state)
   ;; Agent has completed (or errored out on) a dispatched ask.
+  ;; Pass self() so the dispatcher can reject terminals from a stale
+  ;; pid for the same agent-id (e.g. an old session whose row was
+  ;; replaced when the agent reconnected).
   (cbcl-storage:append-terminal kind message bytes)
-  (cbcl-dispatcher:ack-terminal (maps:get 'agent-id state 'undefined) message)
+  (cbcl-dispatcher:ack-terminal (maps:get 'agent-id state 'undefined)
+                                (self) message)
   (tuple 'ok state))
 
 ;; --------------------------------------------------------------------

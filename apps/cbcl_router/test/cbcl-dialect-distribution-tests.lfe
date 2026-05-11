@@ -1,0 +1,561 @@
+;;;; SPEC-009 end-to-end: a fresh agent discovers a dialect taught
+;;;; to the router, learns it back via the meta query/teach grammar,
+;;;; and registers itself as capable of that dialect — at which point
+;;;; the dispatcher routes frames in that dialect to the agent.
+;;;;
+;;;; Wire protocol is cbcl-rs's canonical meta grammar:
+;;;;   - producer  → (meta (teach @router (define <name> ...)))
+;;;;   - consumer  → (meta (query (speak? <name>)))
+;;;;     router    → (meta (teach @<consumer> (define <name> ...)))
+
+(defmodule cbcl-dialect-distribution-tests
+  (behaviour ltest-unit)
+  (export all))
+
+(include-lib "ltest/include/ltest-macros.lfe")
+
+;; --------------------------------------------------------------------
+;; tests
+;; --------------------------------------------------------------------
+
+(deftest end-to-end-teach-query-learn-advertise
+  (start-stack)
+
+  ;; Stage 1: producer teaches the router a dialect.
+  (let* ((teach-bytes
+           #"(meta (teach @router (define arena-v1 (cbcl) @producer-1)))")
+         (teach-result (submit! teach-bytes #"producer-1"))
+         (teach-receipt (ok-receipt teach-result))
+         (teach-cap (ok-capability teach-result)))
+    (is-equal #"meta:teach" teach-cap)
+    (let* ((reply (parse-reply teach-receipt))
+           (params (maps:get 'params reply))
+           (digest (param-str params #"digest"))
+           (name   (param-str params #"name")))
+      (is-equal #"reply" (maps:get 'performative reply))
+      (is-equal #"producer-1" (maps:get 'recipient reply))
+      (is (is_binary digest))
+      (is (> (byte_size digest) 0))
+      (is-equal #"arena-v1" name)))
+
+  ;; Stage 2: consumer queries — router replies with teach-back.
+  (let* ((query-bytes  #"(meta (query (speak? arena-v1)))")
+         (query-result (submit! query-bytes #"consumer-1"))
+         (query-receipt (ok-receipt query-result))
+         (teach-back   (parse-reply query-receipt)))
+    (is-equal #"meta:query" (ok-capability query-result))
+    (is-equal 'meta-message (maps:get 'kind teach-back))
+    (is-equal #"teach"      (maps:get 'operation teach-back))
+    (is-equal #"consumer-1" (maps:get 'recipient teach-back))
+    (is-equal #"arena-v1"   (maps:get 'dialect_name teach-back)))
+
+  ;; Stages 3+4: consumer self-advertises capability and receives a frame.
+  (let* ((test-pid     (self))
+         (consumer-pid (spawn (lambda () (consumer-loop test-pid)))))
+    (cbcl-agent-registry:register
+      #"consumer-1" consumer-pid #"consumer-1" (list #"arena-v1"))
+    (let* ((arena-bytes
+             #"(lang arena-v1 (ask @consumer-1 \"psi-commit\" :n 7))")
+           (arena-result (submit! arena-bytes #"player-1")))
+      (is-equal #"arena-v1:psi-commit" (ok-capability arena-result))
+      (is-equal #"consumer-1"          (ok-dispatched-to arena-result))
+      (receive
+        ((tuple 'dispatch-received receipt-id)
+         (is (is_binary receipt-id)))
+        (after 1000 (error 'consumer-did-not-receive))))
+    (exit consumer-pid 'normal)))
+
+(deftest slice-2-subscriber-receives-push-on-teach
+  (start-stack)
+  ;; Stage A: a connected subscriber (fake WS pid) registers interest
+  ;; in any `arena-*` dialect.
+  (let* ((test-pid (self))
+         (sub-pid  (spawn (lambda () (subscriber-loop test-pid)))))
+    (cbcl-subscription-store:subscribe #"sub-1" sub-pid #"arena-*")
+
+    ;; Stage B: producer teaches the router a matching dialect.
+    (let* ((teach-bytes
+             #"(meta (teach @router (define arena-pushed (cbcl) @producer-1)))")
+           (result (submit! teach-bytes #"producer-1")))
+      (is-equal #"meta:teach" (ok-capability result)))
+
+    ;; Stage C: the subscriber gets a push-teach frame whose payload
+    ;; is a meta-teach addressed to it carrying the new define.
+    (receive
+      ((tuple 'push-received frame)
+       (let* ((parsed (parse! frame)))
+         (is-equal 'meta-message    (maps:get 'kind parsed))
+         (is-equal #"teach"         (maps:get 'operation parsed))
+         (is-equal #"sub-1"         (maps:get 'recipient parsed))
+         (is-equal #"arena-pushed"  (maps:get 'dialect_name parsed))))
+      (after 1000 (error 'subscriber-did-not-receive-push)))
+    (exit sub-pid 'normal)))
+
+(deftest slice-2-non-matching-pattern-skipped
+  (start-stack)
+  (let* ((test-pid (self))
+         (sub-pid  (spawn (lambda () (subscriber-loop test-pid)))))
+    (cbcl-subscription-store:subscribe #"sub-narrow" sub-pid #"psi-*")
+    (let* ((teach-bytes
+             #"(meta (teach @router (define arena-other (cbcl) @producer-1)))")
+           (_ (submit! teach-bytes #"producer-1")))
+      (receive
+        ((tuple 'push-received _frame)
+         (error 'unexpected-push))
+        (after 200 'ok)))
+    (exit sub-pid 'normal)))
+
+;; --------------------------------------------------------------------
+;; regression: stale-pid terminal must not decr current session
+;; --------------------------------------------------------------------
+
+(deftest stale-pid-terminal-does-not-decr-reconnected-session
+  ;; Agent A dispatches receipt R on pid-old. A disconnects and
+  ;; reconnects under the same agent-id with pid-new — the registry
+  ;; row is replaced with inflight=0 (the dead pid's work is no
+  ;; longer ours). New work dispatched on pid-new brings the
+  ;; counter to 1. A late terminal arriving from pid-old echoing R
+  ;; matches agent-id but NOT the dispatched pid stored in the
+  ;; in-flight row, so it must not decrement the new session.
+  (start-stack)
+  (let* ((test-pid  (self))
+         (pid-old   (spawn (lambda () (recorder-loop test-pid 'old))))
+         (pid-new   (spawn (lambda () (recorder-loop test-pid 'new)))))
+    ;; Session 1
+    (cbcl-agent-registry:register #"agent" pid-old #"p" (list #"d"))
+    (let ((r1 (submit! #"(lang d (ask @any \"go\"))" #"prod")))
+      (is-equal #"agent" (ok-dispatched-to r1))
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))
+      (let ((receipt-id (ok-receipt r1)))
+        ;; Reconnect under same id with new pid — counter resets to 0.
+        (cbcl-agent-registry:register #"agent" pid-new #"p" (list #"d"))
+        (is-equal 0 (cbcl-agent-registry:inflight-count #"agent"))
+        ;; New work on the new session brings counter to 1.
+        (submit! #"(lang d (ask @any \"go\"))" #"prod")
+        (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))
+        ;; Late terminal from pid-old echoing R1 — must be rejected.
+        (let ((late (map 'kind 'simple-message
+                         'performative #"reply"
+                         'content (tuple 'string #"ok")
+                         'params  (map #"thread"
+                                       (tuple 'string receipt-id)))))
+          (cbcl-dispatcher:ack-terminal #"agent" pid-old late))
+        (timer:sleep 50)
+        (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))))
+    (exit pid-old 'normal)
+    (exit pid-new 'normal)))
+
+;; --------------------------------------------------------------------
+;; regression: WS meta replies addressed to agent-id, not principal
+;; --------------------------------------------------------------------
+
+(deftest ws-meta-reply-addressed-to-agent-id-not-principal
+  ;; Principal id and agent-id can diverge (one credential, free
+  ;; hello name). Inline meta replies over WS must use the hello
+  ;; name so peers see frames addressed to a name they know.
+  (start-stack)
+  (submit! #"(meta (teach @router (define ws-addr (cbcl) @author)))"
+           #"author")
+  (let* ((principal (map 'id    #"shr-key-7"
+                         'iss   #"shared_secret:k1"
+                         'scope (list #"agent")))
+         (state     (map 'principal principal
+                         'agent-id  #"display-bot"
+                         'dialects  '()))
+         (frame     #"(meta (query (speak? ws-addr)))")
+         (result    (cbcl-agent-ws:websocket_handle
+                      (tuple 'text frame) state)))
+    (case result
+      ((tuple frames _)
+       (case frames
+         ((cons (tuple 'binary bytes) _)
+          (let ((reply (parse! bytes)))
+            (is-equal #"teach"        (maps:get 'operation reply))
+            (is-equal #"display-bot"  (maps:get 'recipient reply))))
+         (_ (error 'no-binary-frame)))))))
+
+;; --------------------------------------------------------------------
+;; regression: clear-inflight-for must verify sender matches the
+;; dispatched agent before touching the in-flight row
+;; --------------------------------------------------------------------
+
+(deftest terminal-from-wrong-agent-does-not-clear-inflight
+  ;; Agent A is dispatched receipt R. Agent B (a separate session
+  ;; that learned R somehow) sends a terminal echoing :thread R.
+  ;; B's terminal must not delete A's in-flight row or decrement
+  ;; A's counter — load accounting and thread affinity for A would
+  ;; otherwise corrupt.
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-a (spawn (lambda () (recorder-loop test-pid 'a))))
+         (pid-b (spawn (lambda () (recorder-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"alice" pid-a #"princ-a" (list #"dx"))
+    (cbcl-agent-registry:register #"mallory" pid-b #"princ-m" (list #"dy"))
+    (let* ((r1 (submit! #"(lang dx (ask @any \"go\"))" #"prod"))
+           (receipt-id (ok-receipt r1)))
+      (is-equal #"alice" (ok-dispatched-to r1))
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"alice"))
+      ;; Mallory sends a reply echoing alice's receipt.
+      (let ((forged (map 'kind 'simple-message
+                         'performative #"reply"
+                         'content      (tuple 'string #"ok")
+                         'params       (map #"thread"
+                                            (tuple 'string receipt-id)))))
+        (cbcl-dispatcher:ack-terminal #"mallory" pid-b forged))
+      ;; Give the cast a moment to process.
+      (timer:sleep 50)
+      ;; alice's counter must NOT have been decremented, and the
+      ;; in-flight row must still exist so affinity still works.
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"alice"))
+      (case (ets:lookup 'cbcl-inflight receipt-id)
+        (() (error 'inflight-row-illegally-cleared))
+        (_  'ok)))
+    (exit pid-a 'normal)
+    (exit pid-b 'normal)))
+
+;; --------------------------------------------------------------------
+;; regression: peer-teach lookup must be by agent-id, not dialect
+;; --------------------------------------------------------------------
+
+(deftest peer-teach-resolves-recipient-by-agent-id
+  ;; (meta (teach @bob ...)) targets an agent identifier. Resolving
+  ;; via select-agent/1 (which searches by dialect) would either:
+  ;;   - miss agent bob if he doesn't happen to advertise a dialect
+  ;;     literally named "bob", OR
+  ;;   - hit a different agent that advertises a dialect named "bob".
+  ;; Either is wrong. find-by-id/1 fixes both directions.
+  (start-stack)
+  (let* ((test-pid (self))
+         (bob-pid  (spawn (lambda () (recorder-loop test-pid 'bob))))
+         ;; carol advertises a dialect literally named "bob" — the
+         ;; classic confused-deputy: she must not be selected as the
+         ;; recipient of teach @bob.
+         (carol-pid (spawn (lambda () (recorder-loop test-pid 'carol)))))
+    (cbcl-agent-registry:register #"bob"   bob-pid   #"p1" (list #"chat"))
+    (cbcl-agent-registry:register #"carol" carol-pid #"p2" (list #"bob"))
+    ;; Peer-teach to @bob — should reach the not-implemented stub
+    ;; (proving bob was resolved) rather than no-agent-for-recipient.
+    (let* ((teach-bytes
+             #"(meta (teach @bob (define peer-test (cbcl) @author)))")
+           (result (submit! teach-bytes #"author")))
+      (case result
+        ((tuple 'error #"agent-teach-proxy-not-implemented") 'ok)
+        (other (error (tuple 'unexpected-peer-teach-result other)))))
+    (exit bob-pid   'normal)
+    (exit carol-pid 'normal)))
+
+;; --------------------------------------------------------------------
+;; regressions: P1 bare-string render, P2 affinity dialect boundary,
+;; P2 re-register preserves in-flight count
+;; --------------------------------------------------------------------
+
+(deftest bare-string-literal-in-define-renders-as-cbcl-string
+  ;; cbcl-erl encodes Atom::Str inside dialect_def as a bare binary
+  ;; (not {string, _}). Without a binary clause in the renderer, a
+  ;; string literal like "hello" came out as <<"hello">> via
+  ;; io_lib:format, corrupting the stored body so the teach-back
+  ;; couldn't be re-parsed by consumers.
+  (start-stack)
+  (submit!
+    #"(meta (teach @router (define str-lit (cbcl) @author \"hello-world\")))"
+    #"author-1")
+  ;; A query should teach-back a body that parses cleanly. If the
+  ;; renderer corrupted it the parse fails on the stored bytes.
+  (let* ((result (submit! #"(meta (query (speak? str-lit)))" #"asker"))
+         (receipt (ok-receipt result))
+         (teach-back (parse-reply receipt)))
+    (is-equal #"teach"  (maps:get 'operation teach-back))
+    (is-equal #"str-lit" (maps:get 'dialect_name teach-back))))
+
+(deftest thread-affinity-does-not-cross-dialect-boundary
+  ;; Agent A advertises dialect-x only. A submit in dialect-x lands
+  ;; on A with receipt R. A follow-up frame in dialect-y carrying
+  ;; :thread R must NOT route to A (A can't perform dialect-y). It
+  ;; should fall through to normal selection — and with no agent
+  ;; advertising dialect-y, return capacity-exceeded rather than
+  ;; smuggling Y-work to an X-only handler.
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-x (spawn (lambda () (recorder-loop test-pid 'x)))))
+    (cbcl-agent-registry:register #"xy-x" pid-x #"princ-x" (list #"dialect-x"))
+    (let* ((r1 (submit! #"(lang dialect-x (ask @any \"go\"))" #"producer"))
+           (receipt-id (ok-receipt r1))
+           (frame2 (iolist_to_binary
+                     (list #"(lang dialect-y (ask @any \"jump\" :thread \""
+                           receipt-id #"\"))")))
+           (r2 (submit! frame2 #"producer")))
+      (is-equal #"xy-x" (ok-dispatched-to r1))
+      (case r2
+        ((tuple 'error 'capacity-exceeded) 'ok)
+        ((tuple 'ok _ _ _ dispatched)
+         (error (tuple 'affinity-leaked-cross-dialect dispatched)))))
+    (exit pid-x 'normal)))
+
+(deftest re-register-preserves-inflight-count
+  ;; SPEC-009 learn-and-re-advertise: an agent hellos again on the
+  ;; same WS session to add a newly-learned dialect. Outstanding
+  ;; in-flight asks must not be silently dropped — the counter has
+  ;; to survive the re-insert so least-loaded selection treats the
+  ;; agent honestly.
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid     (spawn (lambda () (recorder-loop test-pid 'r)))))
+    (cbcl-agent-registry:register
+      #"reg-a" pid #"princ" (list #"orig-d"))
+    ;; Drive two dispatches to bump inflight to 2.
+    (submit! #"(lang orig-d (ask @any \"work\"))" #"producer")
+    (submit! #"(lang orig-d (ask @any \"work\"))" #"producer")
+    (is-equal 2 (cbcl-agent-registry:inflight-count #"reg-a"))
+    ;; Re-hello with an extra dialect from the same pid.
+    (cbcl-agent-registry:register
+      #"reg-a" pid #"princ" (list #"orig-d" #"learned-d"))
+    (is-equal 2 (cbcl-agent-registry:inflight-count #"reg-a"))
+    (exit pid 'normal)))
+
+;; --------------------------------------------------------------------
+;; SPEC-001 REQ-008: least-loaded dispatch + thread affinity
+;; --------------------------------------------------------------------
+
+(deftest dispatch-least-loaded-spreads-across-agents
+  ;; Two idle agents advertising the same dialect: consecutive
+  ;; submits should land on different agents (the second submit sees
+  ;; agent-A at inflight=1, agent-B at 0 → routes to B).
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-a (spawn (lambda () (recorder-loop test-pid 'a))))
+         (pid-b (spawn (lambda () (recorder-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"lb-a" pid-a #"princ-a" (list #"lb-dialect"))
+    (cbcl-agent-registry:register #"lb-b" pid-b #"princ-b" (list #"lb-dialect"))
+    (let* ((frame #"(lang lb-dialect (ask @any \"go\" :n 1))")
+           (r1    (submit! frame #"producer-x"))
+           (r2    (submit! frame #"producer-x")))
+      (let ((who1 (ok-dispatched-to r1))
+            (who2 (ok-dispatched-to r2)))
+        (is-equal 'true (lists:member who1 (list #"lb-a" #"lb-b")))
+        (is-equal 'true (lists:member who2 (list #"lb-a" #"lb-b")))
+        (is (=/= who1 who2))))
+    (exit pid-a 'normal)
+    (exit pid-b 'normal)))
+
+(deftest dispatch-thread-affinity-routes-to-original-handler
+  ;; After dispatch lands receipt R on agent A, a follow-up submit
+  ;; carrying :thread R must also go to A — even though A is the more
+  ;; loaded agent (the affinity check beats least-loaded).
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-a (spawn (lambda () (recorder-loop test-pid 'a))))
+         (pid-b (spawn (lambda () (recorder-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"aff-a" pid-a #"princ-a" (list #"aff-dialect"))
+    (cbcl-agent-registry:register #"aff-b" pid-b #"princ-b" (list #"aff-dialect"))
+    ;; Force agent-A to be the recipient of the first submit by giving
+    ;; agent-B a head start in inflight. (Least-loaded picks A; A is now
+    ;; busy at 1.)
+    (cbcl-agent-registry:incr-inflight #"aff-b")
+    (let* ((frame1 #"(lang aff-dialect (ask @any \"start\" :n 1))")
+           (r1    (submit! frame1 #"producer-y"))
+           (who1  (ok-dispatched-to r1))
+           (receipt-id (ok-receipt r1)))
+      (is-equal #"aff-a" who1)
+      ;; Build a follow-up frame that explicitly threads R1. Without
+      ;; affinity, least-loaded would pick B (inflight 1) over A
+      ;; (inflight 2 after the first dispatch + the priming incr).
+      (let* ((frame2 (iolist_to_binary
+                       (list #"(lang aff-dialect (ask @any \"step\" :thread \""
+                             receipt-id #"\"))")))
+             (r2    (submit! frame2 #"producer-y"))
+             (who2  (ok-dispatched-to r2)))
+        (is-equal #"aff-a" who2)))
+    (exit pid-a 'normal)
+    (exit pid-b 'normal)))
+
+;; --------------------------------------------------------------------
+;; WS regression: forward-to-dispatcher returns reply bytes inline
+;; --------------------------------------------------------------------
+
+(deftest ws-meta-query-returns-reply-frame
+  ;; A connected agent sending (meta (query (speak? X))) over /agent/v1
+  ;; must receive the teach-back frame on its WebSocket, not a silent
+  ;; ack. Drives cbcl-agent-ws's handler directly with a minimal state.
+  (start-stack)
+  ;; Plant a dialect so the query has something to teach back.
+  (submit! #"(meta (teach @router (define ws-q-test (cbcl) @author)))"
+           #"author-ws")
+  (let* ((principal (map 'id    #"asker"
+                         'iss   #"shared_secret:k1"
+                         'scope (list #"agent")))
+         (state     (map 'principal principal
+                         'agent-id  #"asker"
+                         'dialects  '()))
+         (frame     #"(meta (query (speak? ws-q-test)))")
+         (result    (cbcl-agent-ws:websocket_handle
+                      (tuple 'text frame) state)))
+    (case result
+      ((tuple frames _new-state)
+       (is (=/= 0 (length frames)))
+       (case frames
+         ((cons (tuple 'binary bytes) _)
+          (let ((reply (parse! bytes)))
+            (is-equal 'meta-message    (maps:get 'kind reply))
+            (is-equal #"teach"         (maps:get 'operation reply))
+            (is-equal #"asker"         (maps:get 'recipient reply))
+            (is-equal #"ws-q-test"     (maps:get 'dialect_name reply))))
+         (_ (error (tuple 'unexpected-frames frames))))))))
+
+;; --------------------------------------------------------------------
+;; regression: symbol dialects from hello must be routable
+;; --------------------------------------------------------------------
+
+(deftest symbol-dialect-from-hello-routes
+  ;; cbcl-erl parses bare `(arena-v1)` as [{symbol, <<"arena-v1">>}]
+  ;; rather than [<<"arena-v1">>]. The hello handler must unwrap that
+  ;; to a binary so select-agent can match on the dialect name from
+  ;; the incoming (lang arena-v1 …) frame. Drive the actual agent-ws
+  ;; hello path end-to-end and then check the registry.
+  (start-stack)
+  (let* ((principal (map 'id #"sym-princ"))
+         (state     (map 'principal principal
+                         'agent-id  'undefined
+                         'dialects  '()))
+         (hello
+           #"(tell @router \"hello\" :agent-id \"sym-agent\" :dialects (sym-d))"))
+    (cbcl-agent-ws:websocket_handle (tuple 'text hello) state)
+    (case (cbcl-agent-registry:select-agent #"sym-d")
+      ((tuple 'ok aid _pid) (is-equal #"sym-agent" aid))
+      (other                (error (tuple 'select-failed other))))))
+
+;; --------------------------------------------------------------------
+;; regression: principal map (real ingress) should not crash render
+;; --------------------------------------------------------------------
+
+(deftest principal-as-auth-map-survives-meta-reply
+  ;; The real HTTP ingress path passes a principal map #{id, iss, scope}
+  ;; (cbcl-auth:authenticate's return value) — not a binary. The
+  ;; dispatcher must extract the id before constructing CBCL reply
+  ;; bytes; otherwise io_lib:format on the map crashes the dispatcher.
+  (start-stack)
+  (let* ((principal-map (map 'id    #"alice"
+                             'iss   #"shared_secret:k1"
+                             'scope (list #"agent")))
+         (teach-bytes
+           #"(meta (teach @router (define princ-test (cbcl) @author)))")
+         (result (submit! teach-bytes principal-map)))
+    (case result
+      ((tuple 'ok receipt _seq _cap _to)
+       (let* ((reply  (parse-reply receipt))
+              (params (maps:get 'params reply)))
+         (is-equal #"alice" (maps:get 'recipient reply))
+         (is (is_binary (param-str params #"digest")))))
+      (other (error (tuple 'unexpected-submit-result other))))))
+
+;; --------------------------------------------------------------------
+;; regression: keyword sexprs must round-trip through the renderer
+;; --------------------------------------------------------------------
+
+(deftest keyword-bearing-define-renders-canonically
+  ;; cbcl-erl produces {keyword, <<"base">>} nodes for `:base` etc.
+  ;; The renderer must emit `:base`, not the Erlang term form, so
+  ;; the stored body parses as valid CBCL on teach-back.
+  (start-stack)
+  (let* ((teach-bytes
+           #"(meta (teach @router (define kw-test :base cbcl :author @alice)))")
+         (_teach (submit! teach-bytes #"author-1"))
+         ;; Now query for it; the teach-back's stored body is parsed
+         ;; through the same parser. If the renderer dropped keywords,
+         ;; this parse fails.
+         (query-bytes  #"(meta (query (speak? kw-test)))")
+         (query-result (submit! query-bytes #"asker-1"))
+         (query-receipt (ok-receipt query-result))
+         (teach-back   (parse-reply query-receipt)))
+    (is-equal 'meta-message (maps:get 'kind teach-back))
+    (is-equal #"teach"      (maps:get 'operation teach-back))
+    (is-equal #"kw-test"    (maps:get 'dialect_name teach-back))))
+
+(deftest query-for-unknown-dialect-replies-error
+  (start-stack)
+  (let* ((query-bytes   #"(meta (query (speak? definitely-not-taught)))")
+         (result        (submit! query-bytes #"consumer-x"))
+         (receipt       (ok-receipt result))
+         (reply         (parse-reply receipt))
+         (params        (maps:get 'params reply))
+         (reason        (param-str params #"reason")))
+    (is-equal (tuple 'string #"error") (maps:get 'content reply))
+    (is-equal #"router-does-not-speak" reason)))
+
+;; --------------------------------------------------------------------
+;; fixture + helpers
+;; --------------------------------------------------------------------
+
+(defun start-stack ()
+  (ensure-started 'cbcl-storage)
+  (ensure-started 'cbcl-agent-registry)
+  (ensure-started 'cbcl-dialect-store)
+  (ensure-started 'cbcl-subscription-store)
+  (ensure-started 'cbcl-dispatcher))
+
+(defun ensure-started (mod)
+  (case (erlang:whereis mod)
+    ('undefined
+     (case (apply mod 'start_link '())
+       ((tuple 'ok _pid) 'ok)
+       ((tuple 'error (tuple 'already_started _)) 'ok)
+       (other (error (tuple 'start-failed mod other)))))
+    (_pid 'ok)))
+
+(defun submit! (bytes principal)
+  (cbcl-dispatcher:submit (parse! bytes) bytes principal #"idem-test"))
+
+(defun parse! (bytes)
+  (case (cbcl-parser:parse-message bytes)
+    ((tuple 'ok msg) msg)
+    (other (error (tuple 'parse-failed bytes other)))))
+
+(defun ok-receipt
+  (((tuple 'ok r _ _ _)) r)
+  ((other) (error (tuple 'submit-not-ok other))))
+
+(defun ok-capability
+  (((tuple 'ok _ _ c _)) c))
+
+(defun ok-dispatched-to
+  (((tuple 'ok _ _ _ d)) d))
+
+(defun parse-reply (receipt-id)
+  (case (cbcl-storage:get-receipt receipt-id)
+    ((tuple 'ok rows)
+     (let* ((sorted (lists:keysort 1 rows))
+            (last-bytes (element 3 (lists:last sorted))))
+       (parse! last-bytes)))))
+
+(defun param-str (params key)
+  (case (maps:get key params 'undefined)
+    ((tuple 'string b) b)
+    (_ 'undefined)))
+
+(defun consumer-loop (test-pid)
+  (receive
+    ((tuple 'dispatch-ask receipt _bytes)
+     (! test-pid (tuple 'dispatch-received receipt)))
+    (_other
+     (consumer-loop test-pid))
+    (after 5000 'timeout)))
+
+(defun recorder-loop (test-pid tag)
+  ;; Quietly absorbs dispatched asks so the dispatcher's send doesn't
+  ;; pile up in a dead mailbox. Forwards a tagged ping to the test pid
+  ;; so the test can observe ordering if it wants.
+  (receive
+    ((tuple 'dispatch-ask receipt _bytes)
+     (! test-pid (tuple 'recorder-got tag receipt))
+     (recorder-loop test-pid tag))
+    (_other
+     (recorder-loop test-pid tag))
+    (after 5000 'timeout)))
+
+(defun subscriber-loop (test-pid)
+  (receive
+    ((tuple 'push-teach bytes)
+     (! test-pid (tuple 'push-received bytes))
+     (subscriber-loop test-pid))
+    (_other
+     (subscriber-loop test-pid))
+    (after 5000 'timeout)))

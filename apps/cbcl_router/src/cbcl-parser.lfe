@@ -170,8 +170,10 @@
 
 (defun nif->lfe-meta (nif-msg)
   ;; cbcl-erl encodes meta as `#{type => meta, dialect_def => [SExpr...]}`.
-  ;; First element of dialect_def is the operation symbol; rest is the
-  ;; payload. Normalise to the historical LFE meta-message shape.
+  ;; The first element of dialect_def is the operation symbol; the rest
+  ;; is the payload. The facade normalises the three meta operations
+  ;; defined by cbcl-rs (define, teach, query) into structured maps so
+  ;; downstream consumers don't need to walk the SExpr.
   (case (maps:get 'dialect_def nif-msg '())
     ((cons (tuple 'symbol #"query")
            (cons (cons (tuple 'symbol qtype)
@@ -186,6 +188,31 @@
      (map 'kind         'meta-message
           'operation    #"define"
           'dialect_name dname))
+    ;; (meta (teach <@recipient> (define <name> ...))) — REQ-210 gossip.
+    ;; The inner define is preserved verbatim so consumers (e.g. the
+    ;; SPEC-009 dispatcher) can canonicalise + hash it for content
+    ;; addressing.
+    ((cons (tuple 'symbol #"teach")
+           (cons (tuple 'symbol recipient-sym)
+                 (cons inner-define _rest)))
+     (map 'kind         'meta-message
+          'operation    #"teach"
+          'recipient    (strip-recipient-sym recipient-sym)
+          'inner        inner-define
+          'dialect_name (extract-define-name inner-define)))
+    ;; (meta (subscribe (speak? <pattern>))) — SPEC-009 slice 2.
+    ;; Agent declares forward-looking interest: "push me any future
+    ;; dialect whose name matches <pattern>". The pattern is the
+    ;; second element of the inner (speak? ...) form. cbcl-rs has no
+    ;; subscribe primitive yet; this rides the open meta-operation
+    ;; slot and may move upstream later.
+    ((cons (tuple 'symbol #"subscribe")
+           (cons (cons (tuple 'symbol #"speak?")
+                       (cons (tuple 'symbol pattern) '()))
+                 '()))
+     (map 'kind      'meta-message
+          'operation #"subscribe"
+          'pattern   pattern))
     ((cons (tuple 'symbol #"query") (cons inner '()))
      (map 'kind      'meta-message
           'operation #"query"
@@ -194,6 +221,25 @@
      (map 'kind      'meta-message
           'operation #"other"
           'expr      other))))
+
+(defun strip-recipient-sym (sym)
+  ;; `@router` arrives as <<"@router">>; strip the sigil for parity
+  ;; with strip-recipient on simple messages.
+  (case sym
+    (#"" #"")
+    (b (when (is_binary b))
+     (case (binary:first b)
+       (64 (binary:part b 1 (- (byte_size b) 1)))
+       (_  b)))))
+
+(defun extract-define-name (sexpr)
+  ;; The NIF represents nested lists as bare cons cells of tagged
+  ;; tuples. A `(define <name> ...)` form's name is the second element.
+  (case sexpr
+    ((cons (tuple 'symbol #"define")
+           (cons (tuple 'symbol name) _))
+     name)
+    (_ 'undefined)))
 
 ;; --------------------------------------------------------------------
 ;; small translation helpers

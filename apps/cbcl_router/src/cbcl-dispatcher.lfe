@@ -2,17 +2,24 @@
 ;;;;
 ;;;; Responsibilities:
 ;;;;   - Accept submissions from cbcl-ingress-handler
-;;;;   - Select an agent for the capability (least-loaded + RR)
-;;;;   - Send dispatch-ask to that agent's process
+;;;;   - Handle CBCL meta-messages addressed to the substrate (the
+;;;;     router) — SPEC-009 dialect distribution. Specifically:
+;;;;       * (meta (teach @router (define ...)))
+;;;;         → store the inner define in cbcl-dialect-store
+;;;;       * (meta (teach @<agent> (define ...)))
+;;;;         → forward to the agent via normal agent dispatch
+;;;;       * (meta (query (speak? <name>)))
+;;;;         → reply (meta (teach @<asker> (define <name> ...))) if
+;;;;           the router has it; reply error otherwise
+;;;;   - For non-meta dialect-wrapped frames, select an agent that
+;;;;     advertises the dialect and forward
 ;;;;   - Track in-flight work → visibility deadlines → redispatch on
-;;;;     disconnect or timeout
+;;;;     disconnect or timeout (TODO)
 ;;;;
-;;;; Current shape: single dispatcher process holding all state in
-;;;; its gen_server state + a small ETS table for in-flight asks.
-;;;;
-;;;; TODO(per-capability-supervisor): move to per-capability
-;;;; sub-supervisors once the shape is validated. This will give each
-;;;; capability its own FIFO queue and restart policy (SPEC-001 REQ-011).
+;;;; SPEC-009 collapse: routing matches on dialect identity, not on
+;;;; `<dialect>:<verb>` capability strings. The `capability` field in
+;;;; responses is kept as `<dialect>:<verb>` for client compatibility
+;;;; but is derived from the frame, not looked up in the registry.
 
 (defmodule cbcl-dispatcher
   (behaviour gen_server)
@@ -20,7 +27,9 @@
     ;; API
     (start_link 0)
     (submit 4)
-    (ack-terminal 2))
+    (submit 5)
+    (ack-terminal 2)
+    (ack-terminal 3))
   (export
     ;; gen_server callbacks
     (init 1)
@@ -30,6 +39,8 @@
     (terminate 2)
     (code_change 3)))
 
+(defun ROUTER-RECIPIENT () #"router")
+
 ;; --------------------------------------------------------------------
 ;; API
 ;; --------------------------------------------------------------------
@@ -37,19 +48,36 @@
 (defun start_link ()
   (gen_server:start_link (tuple 'local 'cbcl-dispatcher) (MODULE) '() '()))
 
-;; Submit an ask. Returns one of:
+;; Submit an ask or meta-message. Returns one of:
 ;;   {ok, ReceiptId, Seq, Capability, DispatchedTo}
-;;   {error, unknown-dialect}
-;;   {error, forbidden}
+;;   {error, no-dialect}
+;;   {error, no-content}
 ;;   {error, capacity-exceeded}
+;;
+;; submit/4 uses the auth principal as the CBCL reply recipient for
+;; meta replies. WebSocket callers should use submit/5 to override
+;; reply-to with the registered agent-id — auth principal and
+;; agent-id can diverge (one session, one auth credential, free
+;; choice of agent-id at hello time), and replies must be addressed
+;; to the agent's hello name, not their auth identity.
 (defun submit (message bytes principal idempotency-key)
+  (submit message bytes principal idempotency-key principal))
+
+(defun submit (message bytes principal idempotency-key reply-to)
   (gen_server:call 'cbcl-dispatcher
-    (tuple 'submit message bytes principal idempotency-key)))
+    (tuple 'submit message bytes principal idempotency-key reply-to)))
 
 ;; Notify dispatcher that an agent has terminated a receipt.
+;; ack-terminal/3 takes the sender pid so the dispatcher can reject
+;; terminals coming from a stale session (e.g. an old WS pid for an
+;; agent-id that has since reconnected — same id, different pid).
+;; The /2 form is kept for back-compat and skips the pid check.
 (defun ack-terminal (agent-id message)
+  (ack-terminal agent-id 'undefined message))
+
+(defun ack-terminal (agent-id sender-pid message)
   (gen_server:cast 'cbcl-dispatcher
-    (tuple 'terminal agent-id message)))
+    (tuple 'terminal agent-id sender-pid message)))
 
 ;; --------------------------------------------------------------------
 ;; gen_server callbacks
@@ -63,30 +91,20 @@
                     'next-seq 0))))
 
 (defun handle_call
-  (((tuple 'submit message bytes principal _idem) _from state)
-   (case (derive-capability message)
-     ((tuple 'ok capability)
-      (case (cbcl-agent-registry:select-agent capability)
-        ((tuple 'ok agent-id agent-pid)
-         (let* ((receipt-id (generate-receipt-id))
-                (seq        0))
-           (cbcl-storage:append-ask receipt-id seq message bytes principal)
-           (ets:insert 'cbcl-inflight
-             (tuple receipt-id capability agent-id agent-pid (erlang:monotonic_time)))
-           (send-dispatch agent-pid receipt-id bytes)
-           (tuple 'reply
-                  (tuple 'ok receipt-id seq capability agent-id)
-                  state)))
-        ((tuple 'error 'no-agent)
-         (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
-     ((tuple 'error reason)
-      (tuple 'reply (tuple 'error reason) state))))
+  (((tuple 'submit message bytes principal _idem reply-to) _from state)
+   (if (=:= (maps:get 'kind message 'undefined) 'meta-message)
+     (tuple 'reply (handle-meta message bytes principal reply-to) state)
+     (case (derive-dialect-and-verb message)
+       ((tuple 'ok dialect verb)
+        (dispatch-to-agent dialect verb message bytes principal state))
+       ((tuple 'error reason)
+        (tuple 'reply (tuple 'error reason) state)))))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
 (defun handle_cast
-  (((tuple 'terminal agent-id message) state)
-   (clear-inflight-for agent-id message)
+  (((tuple 'terminal agent-id sender-pid message) state)
+   (clear-inflight-for agent-id sender-pid message)
    (tuple 'noreply state))
   ((_msg state)
    (tuple 'noreply state)))
@@ -99,13 +117,289 @@
 (defun code_change (_old-vsn state _extra) (tuple 'ok state))
 
 ;; --------------------------------------------------------------------
+;; meta-message handling (SPEC-009)
+;; --------------------------------------------------------------------
+
+(defun handle-meta (message bytes principal reply-to)
+  (case (maps:get 'operation message #"other")
+    (#"teach" (handle-teach message bytes principal reply-to))
+    (#"query" (handle-query message bytes principal reply-to))
+    (_        (tuple 'error 'unsupported-meta))))
+
+(defun handle-teach (message bytes principal reply-to)
+  (let ((recipient (maps:get 'recipient message 'undefined))
+        (name      (maps:get 'dialect_name message 'undefined))
+        (inner     (maps:get 'inner message 'undefined)))
+    (cond
+      ((=:= recipient (ROUTER-RECIPIENT))
+       (teach-router name inner message bytes principal reply-to))
+      ((=:= recipient 'undefined)
+       (tuple 'error 'teach-missing-recipient))
+      ('true
+       (forward-teach-to-agent recipient message bytes principal)))))
+
+(defun teach-router (name inner message bytes principal reply-to)
+  (let* ((receipt-id (generate-receipt-id))
+         (seq        0)
+         (capability #"meta:teach"))
+    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (case (tuple name inner)
+      ((tuple 'undefined _)
+       (write-meta-reply receipt-id reply-to
+                         (tuple 'error #"teach-missing-define-name"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      ((tuple _ 'undefined)
+       (write-meta-reply receipt-id reply-to
+                         (tuple 'error #"teach-missing-define-body"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      (_
+       (case (cbcl-dialect-store:teach name inner principal)
+         ((tuple 'ok digest)
+          ;; SPEC-009 slice 2: announce to subscribers whose pattern
+          ;; matches the new dialect name. The store keeps a canonical
+          ;; rendering of the inner define; we wrap it as a teach
+          ;; addressed to each subscriber's agent-id.
+          (announce-to-subscribers name)
+          (write-meta-reply receipt-id reply-to
+                            (tuple 'ok (list (tuple #"digest" digest)
+                                             (tuple #"name"   name))))
+          (tuple 'ok receipt-id seq capability #"router")))))))
+
+(defun announce-to-subscribers (name)
+  (case (cbcl-dialect-store:resolve-name name)
+    ((tuple 'error 'not-found) 'ok)   ;; should never happen — just stored
+    ((tuple 'ok digest)
+     (case (cbcl-dialect-store:fetch digest)
+       ((tuple 'error 'not-found) 'ok)
+       ((tuple 'ok row)
+        (let ((define-bytes (element 4 row)))
+          (lists:foreach
+            (lambda (sub)
+              (push-teach-to-subscriber
+                (element 1 sub) (element 2 sub) define-bytes))
+            (cbcl-subscription-store:matching name))))))))
+
+(defun push-teach-to-subscriber (agent-id pid define-bytes)
+  (let ((frame (iolist_to_binary
+                 (list #"(meta (teach @" agent-id #" "
+                       define-bytes #"))"))))
+    (erlang:send pid (tuple 'push-teach frame))))
+
+(defun forward-teach-to-agent (recipient _message _bytes _principal)
+  ;; Proxy `(meta (teach @<agent-id> ...))` to the named agent.
+  ;; Recipient is an agent identifier, not a dialect — look it up
+  ;; directly by id. (Using select-agent/1 here would search by
+  ;; advertised dialect and either miss connected agents that don't
+  ;; happen to advertise a dialect named after themselves, or hit
+  ;; the wrong agent if some unrelated one advertises a dialect with
+  ;; that name.)
+  ;;
+  ;; Slice 3 will implement push-to-WebSocket here; for now signal
+  ;; that the capability exists but is not yet wired.
+  (case (cbcl-agent-registry:find-by-id recipient)
+    ((tuple 'ok _agent-id _agent-pid)
+     (tuple 'error #"agent-teach-proxy-not-implemented"))
+    ((tuple 'error 'no-agent)
+     (tuple 'error 'no-agent-for-recipient))))
+
+(defun handle-query (message bytes principal reply-to)
+  ;; Slice 1 supports the `speak?` query type with a single dialect
+  ;; name. Resolve against the router's store. If found, reply by
+  ;; teaching the asker back the stored define. If not found, reply
+  ;; with an error indicating the router doesn't speak it.
+  (let* ((receipt-id (generate-receipt-id))
+         (seq        0)
+         (capability #"meta:query")
+         (qtype      (maps:get 'query_type message 'undefined))
+         (dname      (maps:get 'dialect_name message 'undefined)))
+    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (cond
+      ((=/= qtype #"speak?")
+       (write-meta-reply receipt-id reply-to
+                         (tuple 'error #"unsupported-query-type"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      ((=:= dname 'undefined)
+       (write-meta-reply receipt-id reply-to
+                         (tuple 'error #"query-missing-dialect-name"))
+       (tuple 'ok receipt-id seq capability #"router"))
+      ('true
+       (case (cbcl-dialect-store:resolve-name dname)
+         ((tuple 'error 'not-found)
+          (write-meta-reply receipt-id reply-to
+                            (tuple 'error #"router-does-not-speak"))
+          (tuple 'ok receipt-id seq capability #"router"))
+         ((tuple 'ok digest)
+          (case (cbcl-dialect-store:fetch digest)
+            ((tuple 'ok row)
+             (write-teach-back receipt-id reply-to row)
+             (tuple 'ok receipt-id seq capability #"router")))))))))
+
+;; --------------------------------------------------------------------
+;; agent dispatch (non-meta dialect-wrapped frames)
+;; --------------------------------------------------------------------
+
+(defun dispatch-to-agent (dialect verb message bytes principal state)
+  ;; Selection policy (SPEC-001 REQ-008):
+  ;;   1. Thread affinity — if the inbound frame references a known
+  ;;      in-flight thread whose original handler is still alive,
+  ;;      route there so multi-turn / streaming work lands on the
+  ;;      agent that already has context.
+  ;;   2. Least-loaded — otherwise pick the agent advertising this
+  ;;      dialect with the lowest in-flight count.
+  (case (resolve-target dialect message)
+    ((tuple 'ok agent-id agent-pid)
+     (record-and-send agent-id agent-pid dialect verb
+                       message bytes principal state))
+    ('no-agent
+     (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
+
+(defun resolve-target (dialect message)
+  ;; Thread affinity first, then fall back to least-loaded. The
+  ;; affinity target must still advertise the inbound frame's
+  ;; dialect — a producer threading a follow-up in dialect Y for a
+  ;; receipt originally handled in dialect X would otherwise smuggle
+  ;; dialect-Y work to an X-only agent that can't perform it.
+  (case (thread-affinity-target message)
+    ((tuple 'ok aid apid)
+     (case (cbcl-agent-registry:agent-speaks? aid dialect)
+       ('true  (tuple 'ok aid apid))
+       ('false (least-loaded-target dialect))))
+    ('miss (least-loaded-target dialect))))
+
+(defun least-loaded-target (dialect)
+  (case (cbcl-agent-registry:select-agent dialect)
+    ((tuple 'ok aid apid)     (tuple 'ok aid apid))
+    ((tuple 'error 'no-agent) 'no-agent)))
+
+(defun thread-affinity-target (message)
+  (let* ((inner  (maps:get 'message message message))
+         (params (maps:get 'params inner #m()))
+         (thread (case (maps:get #"thread" params 'undefined)
+                   ((tuple 'string b) b)
+                   (_                 'undefined))))
+    (case thread
+      ('undefined 'miss)
+      (_
+       (case (ets:lookup 'cbcl-inflight thread)
+         (() 'miss)
+         ((cons row _)
+          (let ((aid  (element 3 row))
+                (apid (element 4 row)))
+            (case (erlang:is_process_alive apid)
+              ('true  (tuple 'ok aid apid))
+              ('false 'miss)))))))))
+
+(defun record-and-send (agent-id agent-pid dialect verb
+                        message bytes principal state)
+  (let* ((receipt-id (generate-receipt-id))
+         (seq        0)
+         (capability (join-capability dialect verb)))
+    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (ets:insert 'cbcl-inflight
+      (tuple receipt-id capability agent-id agent-pid
+             (erlang:monotonic_time)))
+    (cbcl-agent-registry:incr-inflight agent-id)
+    (send-dispatch agent-pid receipt-id bytes)
+    (tuple 'reply
+           (tuple 'ok receipt-id seq capability agent-id)
+           state)))
+
+;; --------------------------------------------------------------------
+;; reply synthesis
+;; --------------------------------------------------------------------
+
+;; Plain reply for control/error responses: (reply @<asker> "<status>" :k v ...).
+;; `asker` is normalised to a binary id — the auth layer returns a
+;; principal map (#{id, iss, scope}) while tests pass bare binaries.
+(defun write-meta-reply (receipt-id asker-in result)
+  (let* ((asker  (principal->id asker-in))
+         (status (case result
+                   ((tuple 'ok _)    #"ok")
+                   ((tuple 'error _) #"error")))
+         (kvs    (case result
+                   ((tuple 'ok params)    params)
+                   ((tuple 'error reason) (list (tuple #"reason" reason)))))
+         (kvs+   (cons (tuple #"thread" receipt-id) kvs))
+         (params-ast (params-as-ast kvs+))
+         (message    (map 'kind         'simple-message
+                          'performative #"reply"
+                          'recipient    asker
+                          'content      (tuple 'string status)
+                          'params       params-ast))
+         (bytes      (render-reply-bytes asker status kvs+)))
+    (cbcl-storage:append-terminal 'reply message bytes)))
+
+;; Answer (meta (query (speak? X))) by teaching the stored define back.
+;; The body field of the row is already canonical bytes from the store.
+(defun write-teach-back (receipt-id asker-in row)
+  (let* ((asker        (principal->id asker-in))
+         (define-bytes (element 4 row))
+         (bytes        (iolist_to_binary
+                         (list #"(meta (teach @" asker #" "
+                               define-bytes #"))")))
+         (message      (map 'kind         'meta-message
+                            'operation    #"teach"
+                            'recipient    asker
+                            'inner        (element 3 row)
+                            'dialect_name (element 2 row)
+                            'params       (map #"thread"
+                                               (tuple 'string receipt-id)))))
+    (cbcl-storage:append-terminal 'reply message bytes)))
+
+;; Principal normalisation. cbcl-auth returns #{id, iss, scope} on
+;; successful authentication; tests and internal callers may pass a
+;; bare binary id. Returns the binary id, or <<"unknown">> as a last
+;; resort so we still produce a syntactically valid CBCL frame.
+(defun principal->id (p)
+  (cond
+    ((is_binary p) p)
+    ((is_map p)
+     (case (maps:get 'id p 'undefined)
+       (b (when (is_binary b)) b)
+       (_ #"unknown")))
+    ('true #"unknown")))
+
+(defun render-reply-bytes (recipient status kvs)
+  (let ((kvs-iol (lists:map
+                   (lambda (kv)
+                     (iolist_to_binary
+                       (list #" :" (element 1 kv)
+                             #" \"" (escape-string (element 2 kv)) #"\"")))
+                   kvs)))
+    (iolist_to_binary
+      (list #"(reply @" recipient #" \"" status #"\"" kvs-iol #")"))))
+
+(defun escape-string (v)
+  (let ((bin (cond
+               ((is_binary v)  v)
+               ((is_integer v) (integer_to_binary v))
+               ('true          (iolist_to_binary (io_lib:format "~p" (list v)))))))
+    (binary:replace
+      (binary:replace bin #"\\" #"\\\\" (list 'global))
+      #"\"" #"\\\"" (list 'global))))
+
+(defun params-as-ast (kvs)
+  (maps:from_list
+    (lists:map
+      (lambda (kv)
+        (let ((v (element 2 kv)))
+          (tuple (element 1 kv)
+                 (cond
+                   ((is_binary v)  (tuple 'string v))
+                   ((is_integer v) (tuple 'integer v))
+                   ('true          (tuple 'string
+                                          (iolist_to_binary
+                                            (io_lib:format "~p" (list v)))))))))
+      kvs)))
+
+;; --------------------------------------------------------------------
 ;; helpers
 ;; --------------------------------------------------------------------
 
-(defun derive-capability (message)
-  ;; SPEC-001 convention: capability = "<dialect>:<verb>". The verb is
-  ;; the message content (e.g. "run" in `(ask @router "run" ...)`),
-  ;; not the performative (`ask`).
+(defun derive-dialect-and-verb (message)
+  ;; The frame must be dialect-wrapped (`(lang <name> (perf ...))`).
+  ;; Verb is the simple-message content (the second positional in
+  ;; `(perf @x "verb" ...)`), not the performative.
   (let* ((dialect (maps:get 'dialect message 'undefined))
          (inner   (maps:get 'message message (map)))
          (content (maps:get 'content inner 'undefined)))
@@ -115,9 +409,12 @@
       ((tuple _ 'undefined)
        (tuple 'error 'no-content))
       ((tuple d (tuple 'string verb))
-       (tuple 'ok (iolist_to_binary (list d #":" verb))))
+       (tuple 'ok d verb))
       (_
        (tuple 'error 'verb-not-string)))))
+
+(defun join-capability (dialect verb)
+  (iolist_to_binary (list dialect #":" verb)))
 
 (defun generate-receipt-id ()
   (let ((rand (crypto:strong_rand_bytes 8)))
@@ -150,6 +447,61 @@
          (iolist_to_binary (list prefix kw suffix))))
       (_ bytes))))
 
-(defun clear-inflight-for (_agent-id _message)
-  ;; TODO: remove matching entry from 'cbcl-inflight', clear visibility deadline
-  'ok)
+(defun clear-inflight-for (sender-aid sender-pid message)
+  ;; A terminal frame echoes the receipt id back in `:thread`. We use
+  ;; it to drop the in-flight row and decrement the dispatched
+  ;; agent's counter — but only if the sender matches the row AND
+  ;; that row represents work owned by the agent's current session.
+  ;; Three guards:
+  ;;
+  ;;   1. Sender agent-id must match the row's dispatched-aid.
+  ;;      Otherwise a connected agent that learned a receipt id
+  ;;      could forge a terminal echoing that thread to corrupt
+  ;;      another agent's load accounting.
+  ;;
+  ;;   2. Sender pid must match the row's dispatched-pid (when the
+  ;;      sender pid is known). Otherwise a fake terminal from a
+  ;;      different pid of the same agent-id would still match.
+  ;;
+  ;;   3. The agent's CURRENT pid in the registry must equal the
+  ;;      row's dispatched-pid. Without this, a late terminal from
+  ;;      a stale session (agent reconnected — same agent-id, new
+  ;;      pid; old receipt still queued at the old pid) would pass
+  ;;      checks 1+2 and decrement the NEW session's counter, which
+  ;;      no longer represents the old work. The old session's
+  ;;      counter was reset to 0 at reconnect; its in-flight rows
+  ;;      are orphaned and should be skipped here.
+  ;;
+  ;; sender-pid = undefined disables the pid checks (for the legacy
+  ;; ack-terminal/2 path; current callers use /3 with self()).
+  (let* ((inner  (maps:get 'message message message))
+         (params (maps:get 'params inner
+                           (maps:get 'params message #m())))
+         (thread (case (maps:get #"thread" params 'undefined)
+                   ((tuple 'string b) b)
+                   (_                 'undefined))))
+    (case thread
+      ('undefined 'ok)
+      (_
+       (case (ets:lookup 'cbcl-inflight thread)
+         (() 'ok)
+         ((cons row _)
+          (let ((dispatched-aid (element 3 row))
+                (dispatched-pid (element 4 row)))
+            (case (and (=:= dispatched-aid sender-aid)
+                       (orelse (=:= sender-pid 'undefined)
+                               (=:= dispatched-pid sender-pid))
+                       (current-session? dispatched-aid dispatched-pid))
+              ('true
+               (ets:delete 'cbcl-inflight thread)
+               (cbcl-agent-registry:decr-inflight dispatched-aid))
+              ('false 'ok)))))))))
+
+(defun current-session? (agent-id dispatched-pid)
+  ;; True iff the agent is still registered with the same pid that
+  ;; received this dispatch. After a reconnect the registry holds a
+  ;; new pid; old in-flight rows pointing to the dead session are
+  ;; orphans and must not touch the new session's load counter.
+  (case (cbcl-agent-registry:find-by-id agent-id)
+    ((tuple 'ok _aid current-pid) (=:= current-pid dispatched-pid))
+    (_ 'false)))
