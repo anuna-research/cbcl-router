@@ -61,7 +61,7 @@
                    'enrolled_by  #"system")))
     (case (cbcl-auth-shell-registry:register #"bootstrap-admin" public-key meta)
       ((tuple 'ok 'enrolled)
-       (io:format "cbcl-lfe-router: bootstrap-admin registered (pubkey ~s...)~n"
+       (io:format "cbcl-router: bootstrap-admin registered (pubkey ~s...)~n"
                   (list (lists:sublist hex-str 8)))
        'ok)
       ((tuple 'error reason)

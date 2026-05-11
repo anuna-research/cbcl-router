@@ -180,7 +180,7 @@ Failure modes:  Signature invalid (wrong key, data tampered); timestamp stale (r
 ### 3.3 Verifier (Router)
 
 ```
-Role:           The cbcl-lfe-router component responsible for access control
+Role:           The cbcl-router component responsible for access control
 Goals:          Verify agent identity on every request in ≤ 5ms (p99);
                 reject all forged, replayed, or stale credentials;
                 expose audit events for every auth decision
@@ -768,7 +768,7 @@ The BIP39 English wordlist is used for the word set because:
 - ETS lookup is O(1) and sub-microsecond for a 100k-entry table — well within NFR-003.
 - Mnesia disc_copies provides durability with crash recovery and replication in clustered Erlang deployments.
 - Write-through (write Mnesia → update ETS) ensures ETS is always consistent with the durable store.
-- This pattern is standard in the Erlang/LFE ecosystem and aligns with existing cbcl-lfe-router infrastructure.
+- This pattern is standard in the Erlang/LFE ecosystem and aligns with existing cbcl-router infrastructure.
 
 **Alternatives rejected:**
 - *ETS-only*: Not durable.
@@ -1178,7 +1178,7 @@ GET /auth/v1/enroll/initiate (WebSocket upgrade)
     Frame 2  Router → Agent:  {"type":"spake2_resp",
                                "msg_b":       "<base64(32)>"}
 
-  Note on the `phrase` field in Frame 1: the current cbcl-lfe-router
+  Note on the `phrase` field in Frame 1: the current cbcl-router
   implementation requires the agent to transmit the BIP39 phrase in
   Frame 1 because the mnemonic_store retains only the HMAC identity of
   issued phrases (CON-002), not the phrase itself, so the router cannot

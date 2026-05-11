@@ -1,5 +1,5 @@
 ; =============================================================================
-; cbcl-lfe-router — minimal end-to-end plan
+; cbcl-router — minimal end-to-end plan
 ;
 ; Goal: prove the router can round-trip a CBCL ask from an HTTP ingress,
 ; through dispatch to a connected WebSocket agent, back through a reply,
@@ -10,7 +10,7 @@
 ; =============================================================================
 
 (meta plan
-  (id "cbcl-lfe-router-e2e")
+  (id "cbcl-router-e2e")
   (title "End-to-end smoke flow")
   (status "active")
   (created "2026-04-20")
@@ -31,7 +31,7 @@
 ; --- TASK METADATA ---
 (meta task-shell-boot
   (description "rebar3 shell starts cleanly; cbcl_router app reaches 'started' state; Cowboy listens on 127.0.0.1:18080.")
-  (acceptance "rebar3 shell prints 'cbcl-lfe-router listening on 127.0.0.1:18080' and the supervision tree is visible via whereis/1 for cbcl-router-sup, cbcl-dispatcher, cbcl-agent-registry, cbcl-storage."))
+  (acceptance "rebar3 shell prints 'cbcl-router listening on 127.0.0.1:18080' and the supervision tree is visible via whereis/1 for cbcl-router-sup, cbcl-dispatcher, cbcl-agent-registry, cbcl-storage."))
 
 (meta task-healthz
   (description "GET /healthz returns 200 {\"status\":\"ok\"}; GET /readyz returns 200 once supervisor is up.")

@@ -1,5 +1,5 @@
 ; =============================================================================
-; cbcl-lfe-router — parser correctness against the Lean 4 reference
+; cbcl-router — parser correctness against the Lean 4 reference
 ;
 ; Drive the LFE parser through the cbcl-rs test-vector corpus and diff
 ; its output against the JSON oracles (which were derived from the
@@ -9,7 +9,7 @@
 ; =============================================================================
 
 (meta plan
-  (id "cbcl-lfe-router-parser-correctness")
+  (id "cbcl-router-parser-correctness")
   (title "Parser correctness against Lean 4 reference")
   (status "active")
   (created "2026-04-20")

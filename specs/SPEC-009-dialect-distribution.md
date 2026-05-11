@@ -12,7 +12,7 @@ depends-on:
 related:
   - cbcl-rs/specs/SPEC-012-agent-arena-platform.md (consumer; ADR-1225, NFR-1218 motivate this spec)
   - cbcl-rs/specs/SPEC-002-structural-contracts.md (meta-teach / meta-query grammar definitions)
-target: existing crate `cbcl-lfe-router`
+target: existing crate `cbcl-router`
 ---
 
 # SPEC-009: Dialect Distribution

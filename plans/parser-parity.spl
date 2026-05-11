@@ -1,5 +1,5 @@
 ; =============================================================================
-; cbcl-lfe-router — full parser parity with cbcl-rs
+; cbcl-router — full parser parity with cbcl-rs
 ;
 ; Extends the 48/48 messages compliance (parser-compliance plan) to cover
 ; every vector category the Lean-verified reference exposes. Work is in
@@ -14,7 +14,7 @@
 ; =============================================================================
 
 (meta plan
-  (id "cbcl-lfe-router-parser-parity")
+  (id "cbcl-router-parser-parity")
   (title "Full parser parity with cbcl-rs across all vector categories")
   (status "active")
   (created "2026-04-20")

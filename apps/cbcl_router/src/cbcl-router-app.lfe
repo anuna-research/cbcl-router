@@ -1,4 +1,4 @@
-;;;; OTP application entry point for cbcl-lfe-router.
+;;;; OTP application entry point for cbcl-router.
 ;;;;
 ;;;; On start: bring up the supervisor tree, then attach the Cowboy
 ;;;; HTTP + WebSocket listener. On stop: tear down the listener.
@@ -65,7 +65,7 @@
           (cowboy:start_clear 'cbcl-router-http
             (list (tuple 'port port))
             (map 'env (map 'dispatch dispatch)))
-          (io:format "cbcl-lfe-router listening on 0.0.0.0:~w~n" (list port))
+          (io:format "cbcl-router listening on 0.0.0.0:~w~n" (list port))
           (tuple 'ok sup-pid))
          ((tuple 'error reason)
           (tuple 'error reason))))

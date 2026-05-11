@@ -1,7 +1,7 @@
-<h1 align="center">cbcl-lfe-router</h1>
+<h1 align="center">cbcl-router</h1>
 
 <p align="center">
-  <strong>A CBCL router on the BEAM — capability-based routing between untrusted producers and trusted agents, with a Lean-verified parser and resource-bounded dispatch.</strong>
+  <strong>A CBCL router on BEAM with capability-based routing between untrusted producers and trusted agents, a Lean-verified parser and resource-bounded dispatch.</strong>
 </p>
 
 <p align="center">
@@ -32,7 +32,7 @@ This implementation is deliberately minimal — a skeleton meant to verify that 
 
 > **About CBCL.** CBCL is an S-expression language for agent communication with Lean-verified safety invariants (R1–R4) and DCFL-bounded parser equivalence. The reference implementation — parser, canonicaliser, R1–R4 verifiers, and Lean 4 proofs — lives at [codeberg.org/anuna/cbcl-rs](https://codeberg.org/anuna/cbcl-rs). The language is described in O'Connor, *"CBCL: Safe Self-Extending Agent Communication"*, [arXiv:2604.14512](https://arxiv.org/abs/2604.14512), LangSec 2026.
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
@@ -47,7 +47,7 @@ Two additional properties fit this specific use case:
 
 This repository evaluates those claims against the actual spec. Four questions frame the evaluation; see [Evaluation checklist](#evaluation-checklist).
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
@@ -69,7 +69,7 @@ This repository evaluates those claims against the actual spec. Four questions f
                        │                                                         
  webhooks / cron ──────┤   ┌───────────────────────┐                             
                        │   │                       │                             
- other bridges ────────┼──▶│  cbcl-lfe-router      │◀──────── hello-elf agent    
+ other bridges ────────┼──▶│  cbcl-router      │◀──────── hello-elf agent    
                            │  cbcl-lfe.anuna.io    │          (elf:hello)        
  GET /receipts/:id ───────▶│  (Fly, sin)           │                             
                            │                       │◀──────── calendar-agent     
@@ -179,7 +179,7 @@ The `/ingress/v1/messages` POST returns **immediately** after dispatch — the a
 Fly.io, region: sin (Singapore)
 
   ┌─────────────────────────────┐      ┌─────────────────────────────┐
-  │   cbcl-lfe-router (this)    │◀────▶│   cbcl-slack-bridge         │
+  │   cbcl-router (this)    │◀────▶│   cbcl-slack-bridge         │
   │   cbcl-lfe.anuna.io         │      │   elf.anuna.io              │
   │   shared-cpu-1x / 512 MB    │      │   shared-cpu-1x / 256 MB    │
   └──────────┬──────────────────┘      └─────────────────────────────┘
@@ -197,14 +197,14 @@ State:   ETS (ephemeral, wiped on redeploy; mnesia+volume on roadmap)
 Scale:   1 machine per app (HA pair needs clustering; not in scope)
 ```
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
 ## Layout
 
 ```
-cbcl-lfe-router/
+cbcl-router/
 ├── rebar.config                          Project + dependency manifest
 ├── apps/cbcl_router/
 │   ├── src/
@@ -237,11 +237,11 @@ cbcl-lfe-router/
 └── docs/
     ├── PARSER-STATUS.md                  156/156 parity + fuzz regime
     ├── DEPLOY-FLY.md                     deployment guide
-    ├── cbcl-lfe-router-deck.md           technical deck
-    └── cbcl-lfe-router-pitch-deck.md     pitch deck
+    ├── cbcl-router-deck.md           technical deck
+    └── cbcl-router-pitch-deck.md     pitch deck
 ```
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
@@ -284,7 +284,7 @@ Deploy: `fly deploy`. See [docs/DEPLOY-FLY.md](docs/DEPLOY-FLY.md).
 Agent authentication walkthrough (bootstrap, issue invites, enrol agents,
 revoke): [docs/AGENT-AUTH.md](docs/AGENT-AUTH.md).
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
@@ -317,7 +317,7 @@ What's stubbed or missing:
 - [ ] Prometheus metrics
 - [ ] Mnesia substrate (currently ETS; lost on restart)
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
@@ -332,7 +332,7 @@ The skeleton is a tool for answering four questions, in order:
 
 If yes on all four: this is the production substrate. If no on any: document what felt wrong and revisit.
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 
@@ -341,10 +341,10 @@ If yes on all four: this is the production substrate. If no on any: document wha
 - [**cbcl-rs**](https://codeberg.org/anuna/cbcl-rs) — reference CBCL implementation (parser, canonicaliser, R1–R4 verifiers, Lean 4 proofs). This LFE port tracks cbcl-rs's canonical EBNF at `cbcl-rs/docs/cbcl-grammar.ebnf` and passes the JSON-oracle corpus derived from the Lean-verified `cbcl-parse` binary.
 - O'Connor, *"CBCL: Safe Self-Extending Agent Communication"*, [arXiv:2604.14512](https://arxiv.org/abs/2604.14512), LangSec 2026.
 - [docs/PARSER-STATUS.md](docs/PARSER-STATUS.md) — parser-parity report and fuzz regime.
-- [docs/cbcl-lfe-router-deck.md](docs/cbcl-lfe-router-deck.md) — technical presentation.
-- [docs/cbcl-lfe-router-pitch-deck.md](docs/cbcl-lfe-router-pitch-deck.md) — pitch presentation.
+- [docs/cbcl-router-deck.md](docs/cbcl-router-deck.md) — technical presentation.
+- [docs/cbcl-router-pitch-deck.md](docs/cbcl-router-pitch-deck.md) — pitch presentation.
 
-[↑ Back to top](#cbcl-lfe-router)
+[↑ Back to top](#cbcl-router)
 
 ---
 

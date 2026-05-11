@@ -2,7 +2,7 @@
 marp: true
 theme: default
 paginate: true
-header: 'cbcl-lfe-router'
+header: 'cbcl-router'
 style: |
   section { font-size: 26px; }
   h1 { color: #1a5490; }
@@ -20,7 +20,7 @@ style: |
 <!-- _class: lead -->
 <!-- _paginate: false -->
 
-# cbcl-lfe-router
+# cbcl-router
 
 <div class="lead">Does OTP fit the problem?</div>
 
@@ -30,7 +30,7 @@ style: |
 
 <br/>
 
-Apache-2.0 · codeberg.org/anuna/cbcl-lfe-router
+Apache-2.0 · codeberg.org/anuna/cbcl-router
 
 ---
 
@@ -251,7 +251,7 @@ Nothing blocks the evaluation. All reachable without reinventing OTP primitives.
 ```
 Fly.io, region: sin (Singapore)
 
-  cbcl-lfe-router  cbcl-lfe.anuna.io  (shared-cpu-1x / 512 MB)
+  cbcl-router  cbcl-lfe.anuna.io  (shared-cpu-1x / 512 MB)
          │ WSS
          ▼
   cbcl-hello-agent     capability: elf:hello     (shared-cpu-1x / 256 MB)
@@ -279,25 +279,31 @@ If yes on all four: commit to the full port. If no on any: document what felt wr
 
 ---
 
-## Why two implementations at all?
+## Why LFE for the router?
 
-| | **cbcl-router (Rust)** | **cbcl-lfe-router (LFE/OTP)** |
+The Rust implementation (`cbcl-router-experimental`) was the starting point — it
+proved the wire format and the differential oracle. The production router is
+LFE/OTP because long-lived agent connections want the primitives Erlang already
+ships: per-connection supervised processes, mailbox-based dispatch, transparent
+distribution, hot-code paths for evolving the router under live load.
+
+| | **cbcl-router-experimental (Rust)** | **cbcl-router (LFE/OTP)** |
 |---|---|---|
 | Reference implementation | ✓ | — |
-| Production deploy target | ✓ | evaluation |
+| Production deploy target | — | ✓ |
 | Supervision primitives | hand-rolled on tokio | native OTP |
 | Parser lineage | Lean 4 → Rust translation | hand-rolled, diffed against Lean oracle |
 | Wire → term conversion | serde struct intermediate | direct BEAM term |
 | Differential oracle | is the oracle | consumer of the oracle |
 
-**Two implementations, one spec, one proof.** If the LFE port passes 156/156 + fuzz, the spec is well-defined enough to port; if it diverges, we learn where the spec is under-specified.
+**Two implementations, one spec, one proof.** The Rust router stays as the oracle; the LFE router is what runs. If the LFE port passes 156/156 + fuzz, the spec is well-defined enough to port; if it diverges, we learn where the spec is under-specified.
 
 ---
 
 ## Layout
 
 ```
-cbcl-lfe-router/
+cbcl-router/
 ├── rebar.config                           project + deps (LFE plugin)
 ├── apps/cbcl_router/src/
 │   ├── cbcl-router-app.lfe                application behaviour
@@ -362,7 +368,7 @@ The rest of the spec is reachable without reinventing OTP primitives.
 <br/>
 
 <div class="sub">
-codeberg.org/anuna/cbcl-lfe-router · cbcl-lfe.anuna.io<br/>
+codeberg.org/anuna/cbcl-router · cbcl-lfe.anuna.io<br/>
 docs/PARSER-STATUS.md · docs/DEPLOY-FLY.md<br/>
 arXiv:2604.14512 (LangSec 2026)
 </div>

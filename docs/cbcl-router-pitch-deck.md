@@ -2,7 +2,7 @@
 marp: true
 theme: default
 paginate: true
-header: 'cbcl-lfe-router · pitch'
+header: 'cbcl-router · pitch'
 style: |
   section { font-size: 26px; }
   h1 { color: #1a5490; }
@@ -26,11 +26,11 @@ style: |
 
 <br/>
 
-<div class="sub">cbcl-lfe-router — an agent boundary you can actually defend.</div>
+<div class="sub">cbcl-router — an agent boundary you can actually defend.</div>
 
 <br/>
 
-Apache-2.0 · codeberg.org/anuna/cbcl-lfe-router · cbcl-lfe.anuna.io
+Apache-2.0 · codeberg.org/anuna/cbcl-router · cbcl-lfe.anuna.io
 
 ---
 
@@ -208,7 +208,7 @@ Full status: `docs/PARSER-STATUS.md`.
          cbcl-parse binary   ←──────→   oracle JSON corpus
                                               │
                ┌──── cbcl-rs (Rust reference) ─────────→  156/156 ✓
-               └──── cbcl-lfe-router (this)    ─────────→  156/156 ✓
+               └──── cbcl-router (this)    ─────────→  156/156 ✓
 ```
 
 Two ports, one spec, one proof. Every CBCL-speaking peer can cross-verify against every other.
@@ -244,7 +244,7 @@ Two ports, one spec, one proof. Every CBCL-speaking peer can cross-verify agains
 | **Certificate Transparency** | CA institutional trust | Merkle-signed public logs |
 | **CBCL** | *"the parser / LLM / reviewer says it's fine"* | the data itself, verifiable offline |
 
-cbcl-lfe-router brings this pattern to **agent messaging, on BEAM.**
+cbcl-router brings this pattern to **agent messaging, on BEAM.**
 
 Not as features. As the foundation.
 
@@ -269,8 +269,8 @@ The boundary can sit wherever the parser can — which now includes places human
 
 ```bash
 # Try it locally
-git clone https://codeberg.org/anuna/cbcl-lfe-router
-cd cbcl-lfe-router
+git clone https://codeberg.org/anuna/cbcl-router
+cd cbcl-router
 rebar3 shell
 ./scripts/demo.sh                         # HTTP ingress → WSS agent → receipt
 
@@ -297,9 +297,9 @@ Talk to the live instance: `cbcl-lfe.anuna.io` (bearer auth; see README).
 <br/>
 
 <div class="sub">
-codeberg.org/anuna/cbcl-lfe-router · cbcl-lfe.anuna.io<br/>
+codeberg.org/anuna/cbcl-router · cbcl-lfe.anuna.io<br/>
 codeberg.org/anuna/cbcl-rs · arXiv:2604.14512 (LangSec 2026)<br/>
-docs/PARSER-STATUS.md · docs/cbcl-lfe-router-deck.md (technical deck)
+docs/PARSER-STATUS.md · docs/cbcl-router-deck.md (technical deck)
 </div>
 
 <br/>

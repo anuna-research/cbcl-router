@@ -1,4 +1,4 @@
-;;;; Top-level supervisor for cbcl-lfe-router.
+;;;; Top-level supervisor for cbcl-router.
 ;;;;
 ;;;; Strategy: one_for_one — crashes in one worker don't take down
 ;;;; the others. This is adequate because the dispatcher, agent

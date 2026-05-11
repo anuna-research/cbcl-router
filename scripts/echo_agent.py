@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Minimum CBCL echo agent for cbcl-lfe-router.
+"""Minimum CBCL echo agent for cbcl-router.
 
 Connects to ws://127.0.0.1:18080/agent/v1 with a shared-secret credential,
 registers capability 'elf:echo', replies to every dispatched ask with an

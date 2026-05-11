@@ -2,7 +2,7 @@
 ; SPEC-007 — Cryptographic Agent Auth System (Phase 3: Implementation)
 ;
 ; This plan covers USDD Phase 3 — implementation of SPEC-007 in the
-; cbcl-lfe-router codebase. It builds on the Phase 1/2 work in
+; cbcl-router codebase. It builds on the Phase 1/2 work in
 ; `plans/crypto-agent-auth.spl`; the gate literal `phase2-gate-passed` must
 ; be asserted (by the security agent) before any task in this plan becomes
 ; ready.
@@ -32,7 +32,7 @@
   (author "agent:claude")
   (spec "SPEC-007")
   (description
-    "USDD Phase 3 implementation of SPEC-007 in cbcl-lfe-router.
+    "USDD Phase 3 implementation of SPEC-007 in cbcl-router.
      Implements the full purity-boundary-map module set: pure crypto_core
      (Ed25519, BIP39, SPAKE2 on Ristretto255, ChaCha20-Poly1305, challenge
      construction, HKDF subkeys, HMAC chains) and the effectful auth_shell

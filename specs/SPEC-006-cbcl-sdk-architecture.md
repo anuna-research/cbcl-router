@@ -28,7 +28,7 @@ license: CC BY 4.0
 | Date | 2026-04-24 |
 | Owners | Anuna Research |
 | Primary audience | SDK implementers, protocol maintainers, bridge authors, router operators |
-| Existing assets | `../../cbcl-rs`, `../` (`cbcl-lfe-router`), `../../elf-slack-bridge` |
+| Existing assets | `../../cbcl-rs`, `../` (`cbcl-router`), `../../elf-slack-bridge` |
 | Source protocol | `../../handbook/engineering/usdd-agent-protocol.md` |
 
 ## 1. Purpose
@@ -43,7 +43,7 @@ Gordian Envelope encoded as dCBOR
 did-crdt identity resolution
 replication lanes
 iroh native transport
-cbcl-lfe-router HTTP/WSS bridge
+cbcl-router HTTP/WSS bridge
 replaceable dialect packages
 application-specific adapters
 ```
@@ -79,7 +79,7 @@ crates/cbcl-wasm
 crates/cbcl-ffi
 ```
 
-`../` (`cbcl-lfe-router`) already provides the BEAM/OTP router:
+`../` (`cbcl-router`) already provides the BEAM/OTP router:
 
 ```text
 apps/cbcl_router/src/cbcl-parser.lfe
@@ -123,7 +123,7 @@ This specification turns those implicit boundaries into explicit packages and co
 
 - Rust crate boundaries for protocol primitives.
 - TypeScript package boundaries for bridge and application developers.
-- Service boundary for `cbcl-lfe-router`.
+- Service boundary for `cbcl-router`.
 - Adapter role for `elf-slack-bridge`.
 - Interfaces for:
   - signed CBCL object handling
@@ -155,7 +155,7 @@ Out-of-scope topics are represented as requirements or ADRs only where package b
 | dCBOR | Deterministic CBOR profile used to produce stable envelope bytes. |
 | Envelope frame | Opaque dCBOR bytes plus routing metadata, digest, and optional hints. |
 | Replication lane | Named publication and catch-up scope; first-reader term for topic/partition. |
-| Router bridge | `cbcl-lfe-router`, an HTTP/WSS adapter into the same frame/lane model. |
+| Router bridge | `cbcl-router`, an HTTP/WSS adapter into the same frame/lane model. |
 | Native transport | iroh-based peer-to-peer movement of envelope frames. |
 | Identity resolver | Interface that resolves recipient keys and signer verification keys. |
 
@@ -208,7 +208,7 @@ Constraints:
 
 ### User D: Router Operator
 
-Role: Runs `cbcl-lfe-router` for HTTP/WSS participants.
+Role: Runs `cbcl-router` for HTTP/WSS participants.
 
 Goals:
 
@@ -342,7 +342,7 @@ The following dependencies are prohibited:
 - `cbcl-core` depending on router, iroh, Slack, HTTP, WSS, or did-crdt implementation code.
 - `cbcl-envelope` depending on dialect packages.
 - `cbcl-lane` depending on iroh or router implementations.
-- `cbcl-lfe-router` becoming a required dependency of native iroh users.
+- `cbcl-router` becoming a required dependency of native iroh users.
 - Dialect packages importing Slack or router-specific code.
 
 ### 7.3 Component Map
@@ -353,11 +353,11 @@ The following dependencies are prohibited:
 | Envelope | `cbcl-envelope` | Gordian Envelope construction, dCBOR encoding, encryption, elision, frame digest. |
 | Identity | `cbcl-identity`, `cbcl-identity-did-crdt` | Key resolution interfaces and did-crdt implementation. |
 | Lane model | `cbcl-lane` | Lane IDs, cursors, receipts, frame metadata, transport-neutral contracts. |
-| Router client | `cbcl-router-client`, `@cbcl/router-client` | HTTP/WSS protocol for `cbcl-lfe-router`. |
+| Router client | `cbcl-router-client`, `@cbcl/router-client` | HTTP/WSS protocol for `cbcl-router`. |
 | Native transport | `cbcl-iroh` | iroh mapping for lane publish, subscribe, blobs, and catch-up. |
 | SDK facade | `cbcl-sdk`, `@cbcl/sdk` | One-call composition of build, sign, wrap, publish, receive, open, verify, dispatch. |
 | Dialects | `cbcl-dialect-*`, `@cbcl/dialect-*` | Domain builders, validators, typed events, test vectors. |
-| Router service | `cbcl-lfe-router` | HTTP/WSS bridge, auth, receipts, optional verify path, storage, fan-out. |
+| Router service | `cbcl-router` | HTTP/WSS bridge, auth, receipts, optional verify path, storage, fan-out. |
 | Slack adapter | `@cbcl/slack-adapter`, `elf-slack-bridge` | Slack HMAC, command mapping, response formatting. |
 
 ## 8. Functional Requirements
@@ -438,7 +438,7 @@ Trace:
 
 REQ-009: Router Service Boundary
 
-`cbcl-lfe-router` SHALL remain an optional HTTP/WSS bridge service that can relay opaque envelope frames and verify plaintext only when authorized WITHOUT becoming the required coordinator for native transports.
+`cbcl-router` SHALL remain an optional HTTP/WSS bridge service that can relay opaque envelope frames and verify plaintext only when authorized WITHOUT becoming the required coordinator for native transports.
 
 Trace:
 - CON-005
@@ -738,7 +738,7 @@ Interface: `RouterClient`
 
 Purpose:
 
-Provides typed access to `cbcl-lfe-router` HTTP/WSS APIs.
+Provides typed access to `cbcl-router` HTTP/WSS APIs.
 
 Shape:
 
@@ -921,7 +921,7 @@ Package the SDK as layered primitives plus a high-level facade. The facade compo
 Alternatives considered:
 
 - Single `cbcl-sdk` crate/package containing all behavior.
-- Router-centered SDK where all clients depend on `cbcl-lfe-router`.
+- Router-centered SDK where all clients depend on `cbcl-router`.
 - App-centered SDK grown out of `elf-slack-bridge`.
 
 Consequences:
@@ -1058,7 +1058,7 @@ Status: proposed
 
 Context:
 
-`cbcl-lfe-router` is valuable for HTTP-only and WSS participants, but native peers should be able to exchange the same envelope frames over iroh without routing through the BEAM service.
+`cbcl-router` is valuable for HTTP-only and WSS participants, but native peers should be able to exchange the same envelope frames over iroh without routing through the BEAM service.
 
 Decision:
 
@@ -1124,7 +1124,7 @@ Trace:
 - `cbcl-identity-did-crdt`: reads DID CRDT state, resolves keys.
 - `cbcl-router-client`: HTTP and WSS I/O.
 - `cbcl-iroh`: peer discovery, gossip, streams, blobs.
-- `cbcl-lfe-router`: HTTP/WSS server, auth, storage, dispatch, fan-out.
+- `cbcl-router`: HTTP/WSS server, auth, storage, dispatch, fan-out.
 - `@cbcl/slack-adapter`: Slack HMAC verification and Slack API calls.
 - Application runtimes: local policy, side effects, agent actions.
 
@@ -1232,7 +1232,7 @@ Verifies:
 
 Method:
 
-- Start local `cbcl-lfe-router`.
+- Start local `cbcl-router`.
 - Publish envelope frame.
 - Subscribe over WSS.
 - Retrieve receipt.
@@ -1619,7 +1619,7 @@ Start extraction in `../../elf-slack-bridge/packages` only if speed matters. Mov
   agents/hello-elf/
 ```
 
-`cbcl-lfe-router` remains deployable service code. `elf-slack-bridge` remains reference integration code.
+`cbcl-router` remains deployable service code. `elf-slack-bridge` remains reference integration code.
 
 ## 17. Migration Plan for `elf-slack-bridge`
 

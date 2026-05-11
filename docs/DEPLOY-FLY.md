@@ -1,4 +1,4 @@
-# Deploying cbcl-lfe-router to Fly.io
+# Deploying cbcl-router to Fly.io
 
 One-binary-one-container deploy on Fly. Single machine is plenty for
 small-business fleet sizes (hundreds of WebSocket agents on a 512MB
@@ -18,7 +18,7 @@ on its edge natively too).
 ## First-time setup
 
 ```bash
-cd /path/to/cbcl-lfe-router
+cd /path/to/cbcl-router
 
 # 1. Launch the app (creates it on Fly, DOES NOT deploy).
 #    Accept the existing fly.toml when prompted.
@@ -66,7 +66,7 @@ curl https://cbcl-lfe-router.fly.dev/healthz
 Expected `fly logs` tail after deploy:
 
 ```
-cbcl-lfe-router listening on 0.0.0.0:18080
+cbcl-router listening on 0.0.0.0:18080
 Application: cbcl_router. Started at: 'cbcl-lfe-router@...'
 loaded 2 shared-secret keys from env
 ```

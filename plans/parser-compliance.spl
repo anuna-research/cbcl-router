@@ -1,5 +1,5 @@
 ; =============================================================================
-; cbcl-lfe-router — full compliance with the Lean 4 reference
+; cbcl-router — full compliance with the Lean 4 reference
 ;
 ; Goal: all 48 messages/*.json vectors pass. This is what "interop with
 ; the Rust/Lean parser" means operationally — same bytes in, same parsed
@@ -10,7 +10,7 @@
 ; =============================================================================
 
 (meta plan
-  (id "cbcl-lfe-router-parser-compliance")
+  (id "cbcl-router-parser-compliance")
   (title "CBCL parser compliance with Lean 4 reference")
   (status "active")
   (created "2026-04-20")
