@@ -213,20 +213,61 @@
 ;; --------------------------------------------------------------------
 
 (defun dispatch-to-agent (dialect verb message bytes principal state)
-  (case (cbcl-agent-registry:select-agent dialect)
+  ;; Selection policy (SPEC-001 REQ-008):
+  ;;   1. Thread affinity — if the inbound frame references a known
+  ;;      in-flight thread whose original handler is still alive,
+  ;;      route there so multi-turn / streaming work lands on the
+  ;;      agent that already has context.
+  ;;   2. Least-loaded — otherwise pick the agent advertising this
+  ;;      dialect with the lowest in-flight count.
+  (case (resolve-target dialect message)
     ((tuple 'ok agent-id agent-pid)
-     (let* ((receipt-id (generate-receipt-id))
-            (seq        0)
-            (capability (join-capability dialect verb)))
-       (cbcl-storage:append-ask receipt-id seq message bytes principal)
-       (ets:insert 'cbcl-inflight
-         (tuple receipt-id capability agent-id agent-pid (erlang:monotonic_time)))
-       (send-dispatch agent-pid receipt-id bytes)
-       (tuple 'reply
-              (tuple 'ok receipt-id seq capability agent-id)
-              state)))
-    ((tuple 'error 'no-agent)
+     (record-and-send agent-id agent-pid dialect verb
+                       message bytes principal state))
+    ('no-agent
      (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
+
+(defun resolve-target (dialect message)
+  ;; Thread affinity first, then fall back to least-loaded.
+  (case (thread-affinity-target message)
+    ((tuple 'ok aid apid) (tuple 'ok aid apid))
+    ('miss
+     (case (cbcl-agent-registry:select-agent dialect)
+       ((tuple 'ok aid apid)       (tuple 'ok aid apid))
+       ((tuple 'error 'no-agent)   'no-agent)))))
+
+(defun thread-affinity-target (message)
+  (let* ((inner  (maps:get 'message message message))
+         (params (maps:get 'params inner #m()))
+         (thread (case (maps:get #"thread" params 'undefined)
+                   ((tuple 'string b) b)
+                   (_                 'undefined))))
+    (case thread
+      ('undefined 'miss)
+      (_
+       (case (ets:lookup 'cbcl-inflight thread)
+         (() 'miss)
+         ((cons row _)
+          (let ((aid  (element 3 row))
+                (apid (element 4 row)))
+            (case (erlang:is_process_alive apid)
+              ('true  (tuple 'ok aid apid))
+              ('false 'miss)))))))))
+
+(defun record-and-send (agent-id agent-pid dialect verb
+                        message bytes principal state)
+  (let* ((receipt-id (generate-receipt-id))
+         (seq        0)
+         (capability (join-capability dialect verb)))
+    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (ets:insert 'cbcl-inflight
+      (tuple receipt-id capability agent-id agent-pid
+             (erlang:monotonic_time)))
+    (cbcl-agent-registry:incr-inflight agent-id)
+    (send-dispatch agent-pid receipt-id bytes)
+    (tuple 'reply
+           (tuple 'ok receipt-id seq capability agent-id)
+           state)))
 
 ;; --------------------------------------------------------------------
 ;; reply synthesis
@@ -371,6 +412,24 @@
          (iolist_to_binary (list prefix kw suffix))))
       (_ bytes))))
 
-(defun clear-inflight-for (_agent-id _message)
-  ;; TODO: remove matching entry from 'cbcl-inflight', clear visibility deadline
-  'ok)
+(defun clear-inflight-for (_agent-id message)
+  ;; A terminal frame echoes the receipt id back in `:thread`. Use it
+  ;; to drop the in-flight row and decrement the dispatched agent's
+  ;; counter so least-loaded selection sees the agent freed up.
+  ;; The agent-id from the cast is advisory — we trust the inflight
+  ;; row's agent-id (which is what we incremented at dispatch time).
+  (let* ((inner  (maps:get 'message message message))
+         (params (maps:get 'params inner
+                           (maps:get 'params message #m())))
+         (thread (case (maps:get #"thread" params 'undefined)
+                   ((tuple 'string b) b)
+                   (_                 'undefined))))
+    (case thread
+      ('undefined 'ok)
+      (_
+       (case (ets:lookup 'cbcl-inflight thread)
+         (() 'ok)
+         ((cons row _)
+          (let ((dispatched-aid (element 3 row)))
+            (ets:delete 'cbcl-inflight thread)
+            (cbcl-agent-registry:decr-inflight dispatched-aid))))))))

@@ -124,11 +124,37 @@
     (_            (forward-to-dispatcher message bytes state))))
 
 (defun forward-to-dispatcher (message bytes state)
+  ;; The dispatcher handles meta-teach / meta-query synchronously
+  ;; against the dialect store and writes both the ask and the
+  ;; synthesised reply into the receipt log before returning. To
+  ;; keep the WebSocket flow self-contained (no separate HTTP poll
+  ;; required), collect the reply bytes from storage and emit them
+  ;; back as WS frames in the same turn.
   (let ((principal (maps:get 'principal state 'undefined)))
-    ;; Fire-and-discard result — meta replies are written to the
-    ;; receipt log by the dispatcher; the agent reads via /receipts.
-    (catch (cbcl-dispatcher:submit message bytes principal #"ws-meta"))
-    (tuple 'ok state)))
+    (case (catch (cbcl-dispatcher:submit message bytes principal #"ws-meta"))
+      ((tuple 'ok receipt-id _seq _cap _to)
+       (case (collect-reply-bytes receipt-id)
+         (() (tuple 'ok state))
+         (frames
+          (tuple (lists:map (lambda (b) (tuple 'binary b)) frames)
+                 state))))
+      (_ (tuple 'ok state)))))
+
+(defun collect-reply-bytes (receipt-id)
+  ;; Pull every non-ask row for the receipt, ordered by seq. For
+  ;; router-handled meta verbs that's exactly the synthesised reply
+  ;; (one row); a future multi-frame reply (e.g. streaming) would
+  ;; surface here automatically.
+  (case (cbcl-storage:get-receipt receipt-id)
+    ((tuple 'ok rows)
+     (let ((sorted (lists:keysort 1 rows)))
+       (lists:filtermap
+         (lambda (row)
+           (case (element 2 row)
+             ('ask 'false)
+             (_    (tuple 'true (element 3 row)))))
+         sorted)))
+    (_ '())))
 
 (defun handle-subscribe (message state)
   (let ((agent-id (maps:get 'agent-id state 'undefined))
@@ -154,9 +180,14 @@
                  (map 'agent-id agent-id
                       'dialects dialects)))))
 
-;; Unwrap AST-tagged string/list back to raw values.
+;; Unwrap AST-tagged string-or-symbol/list back to raw values.
+;; cbcl-erl tags `(arena-v1 ...)` items as {symbol, ...} and
+;; `("arena-v1" ...)` items as {string, ...}. Both should produce the
+;; same binary so register stores routable dialect names regardless of
+;; whether the client quoted them.
 (defun unwrap-string
   (((tuple 'string b)) b)
+  (((tuple 'symbol b)) b)
   ((other) other))
 
 (defun unwrap-list

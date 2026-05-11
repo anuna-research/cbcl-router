@@ -106,6 +106,117 @@
     (exit sub-pid 'normal)))
 
 ;; --------------------------------------------------------------------
+;; SPEC-001 REQ-008: least-loaded dispatch + thread affinity
+;; --------------------------------------------------------------------
+
+(deftest dispatch-least-loaded-spreads-across-agents
+  ;; Two idle agents advertising the same dialect: consecutive
+  ;; submits should land on different agents (the second submit sees
+  ;; agent-A at inflight=1, agent-B at 0 → routes to B).
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-a (spawn (lambda () (recorder-loop test-pid 'a))))
+         (pid-b (spawn (lambda () (recorder-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"lb-a" pid-a #"princ-a" (list #"lb-dialect"))
+    (cbcl-agent-registry:register #"lb-b" pid-b #"princ-b" (list #"lb-dialect"))
+    (let* ((frame #"(lang lb-dialect (ask @any \"go\" :n 1))")
+           (r1    (submit! frame #"producer-x"))
+           (r2    (submit! frame #"producer-x")))
+      (let ((who1 (ok-dispatched-to r1))
+            (who2 (ok-dispatched-to r2)))
+        (is-equal 'true (lists:member who1 (list #"lb-a" #"lb-b")))
+        (is-equal 'true (lists:member who2 (list #"lb-a" #"lb-b")))
+        (is (=/= who1 who2))))
+    (exit pid-a 'normal)
+    (exit pid-b 'normal)))
+
+(deftest dispatch-thread-affinity-routes-to-original-handler
+  ;; After dispatch lands receipt R on agent A, a follow-up submit
+  ;; carrying :thread R must also go to A — even though A is the more
+  ;; loaded agent (the affinity check beats least-loaded).
+  (start-stack)
+  (let* ((test-pid (self))
+         (pid-a (spawn (lambda () (recorder-loop test-pid 'a))))
+         (pid-b (spawn (lambda () (recorder-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"aff-a" pid-a #"princ-a" (list #"aff-dialect"))
+    (cbcl-agent-registry:register #"aff-b" pid-b #"princ-b" (list #"aff-dialect"))
+    ;; Force agent-A to be the recipient of the first submit by giving
+    ;; agent-B a head start in inflight. (Least-loaded picks A; A is now
+    ;; busy at 1.)
+    (cbcl-agent-registry:incr-inflight #"aff-b")
+    (let* ((frame1 #"(lang aff-dialect (ask @any \"start\" :n 1))")
+           (r1    (submit! frame1 #"producer-y"))
+           (who1  (ok-dispatched-to r1))
+           (receipt-id (ok-receipt r1)))
+      (is-equal #"aff-a" who1)
+      ;; Build a follow-up frame that explicitly threads R1. Without
+      ;; affinity, least-loaded would pick B (inflight 1) over A
+      ;; (inflight 2 after the first dispatch + the priming incr).
+      (let* ((frame2 (iolist_to_binary
+                       (list #"(lang aff-dialect (ask @any \"step\" :thread \""
+                             receipt-id #"\"))")))
+             (r2    (submit! frame2 #"producer-y"))
+             (who2  (ok-dispatched-to r2)))
+        (is-equal #"aff-a" who2)))
+    (exit pid-a 'normal)
+    (exit pid-b 'normal)))
+
+;; --------------------------------------------------------------------
+;; WS regression: forward-to-dispatcher returns reply bytes inline
+;; --------------------------------------------------------------------
+
+(deftest ws-meta-query-returns-reply-frame
+  ;; A connected agent sending (meta (query (speak? X))) over /agent/v1
+  ;; must receive the teach-back frame on its WebSocket, not a silent
+  ;; ack. Drives cbcl-agent-ws's handler directly with a minimal state.
+  (start-stack)
+  ;; Plant a dialect so the query has something to teach back.
+  (submit! #"(meta (teach @router (define ws-q-test (cbcl) @author)))"
+           #"author-ws")
+  (let* ((principal (map 'id    #"asker"
+                         'iss   #"shared_secret:k1"
+                         'scope (list #"agent")))
+         (state     (map 'principal principal
+                         'agent-id  #"asker"
+                         'dialects  '()))
+         (frame     #"(meta (query (speak? ws-q-test)))")
+         (result    (cbcl-agent-ws:websocket_handle
+                      (tuple 'text frame) state)))
+    (case result
+      ((tuple frames _new-state)
+       (is (=/= 0 (length frames)))
+       (case frames
+         ((cons (tuple 'binary bytes) _)
+          (let ((reply (parse! bytes)))
+            (is-equal 'meta-message    (maps:get 'kind reply))
+            (is-equal #"teach"         (maps:get 'operation reply))
+            (is-equal #"asker"         (maps:get 'recipient reply))
+            (is-equal #"ws-q-test"     (maps:get 'dialect_name reply))))
+         (_ (error (tuple 'unexpected-frames frames))))))))
+
+;; --------------------------------------------------------------------
+;; regression: symbol dialects from hello must be routable
+;; --------------------------------------------------------------------
+
+(deftest symbol-dialect-from-hello-routes
+  ;; cbcl-erl parses bare `(arena-v1)` as [{symbol, <<"arena-v1">>}]
+  ;; rather than [<<"arena-v1">>]. The hello handler must unwrap that
+  ;; to a binary so select-agent can match on the dialect name from
+  ;; the incoming (lang arena-v1 …) frame. Drive the actual agent-ws
+  ;; hello path end-to-end and then check the registry.
+  (start-stack)
+  (let* ((principal (map 'id #"sym-princ"))
+         (state     (map 'principal principal
+                         'agent-id  'undefined
+                         'dialects  '()))
+         (hello
+           #"(tell @router \"hello\" :agent-id \"sym-agent\" :dialects (sym-d))"))
+    (cbcl-agent-ws:websocket_handle (tuple 'text hello) state)
+    (case (cbcl-agent-registry:select-agent #"sym-d")
+      ((tuple 'ok aid _pid) (is-equal #"sym-agent" aid))
+      (other                (error (tuple 'select-failed other))))))
+
+;; --------------------------------------------------------------------
 ;; regression: principal map (real ingress) should not crash render
 ;; --------------------------------------------------------------------
 
@@ -219,6 +330,18 @@
      (! test-pid (tuple 'dispatch-received receipt)))
     (_other
      (consumer-loop test-pid))
+    (after 5000 'timeout)))
+
+(defun recorder-loop (test-pid tag)
+  ;; Quietly absorbs dispatched asks so the dispatcher's send doesn't
+  ;; pile up in a dead mailbox. Forwards a tagged ping to the test pid
+  ;; so the test can observe ordering if it wants.
+  (receive
+    ((tuple 'dispatch-ask receipt _bytes)
+     (! test-pid (tuple 'recorder-got tag receipt))
+     (recorder-loop test-pid tag))
+    (_other
+     (recorder-loop test-pid tag))
     (after 5000 'timeout)))
 
 (defun subscriber-loop (test-pid)
