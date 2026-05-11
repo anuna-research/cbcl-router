@@ -105,6 +105,53 @@
         (after 200 'ok)))
     (exit sub-pid 'normal)))
 
+;; --------------------------------------------------------------------
+;; regression: principal map (real ingress) should not crash render
+;; --------------------------------------------------------------------
+
+(deftest principal-as-auth-map-survives-meta-reply
+  ;; The real HTTP ingress path passes a principal map #{id, iss, scope}
+  ;; (cbcl-auth:authenticate's return value) — not a binary. The
+  ;; dispatcher must extract the id before constructing CBCL reply
+  ;; bytes; otherwise io_lib:format on the map crashes the dispatcher.
+  (start-stack)
+  (let* ((principal-map (map 'id    #"alice"
+                             'iss   #"shared_secret:k1"
+                             'scope (list #"agent")))
+         (teach-bytes
+           #"(meta (teach @router (define princ-test (cbcl) @author)))")
+         (result (submit! teach-bytes principal-map)))
+    (case result
+      ((tuple 'ok receipt _seq _cap _to)
+       (let* ((reply  (parse-reply receipt))
+              (params (maps:get 'params reply)))
+         (is-equal #"alice" (maps:get 'recipient reply))
+         (is (is_binary (param-str params #"digest")))))
+      (other (error (tuple 'unexpected-submit-result other))))))
+
+;; --------------------------------------------------------------------
+;; regression: keyword sexprs must round-trip through the renderer
+;; --------------------------------------------------------------------
+
+(deftest keyword-bearing-define-renders-canonically
+  ;; cbcl-erl produces {keyword, <<"base">>} nodes for `:base` etc.
+  ;; The renderer must emit `:base`, not the Erlang term form, so
+  ;; the stored body parses as valid CBCL on teach-back.
+  (start-stack)
+  (let* ((teach-bytes
+           #"(meta (teach @router (define kw-test :base cbcl :author @alice)))")
+         (_teach (submit! teach-bytes #"author-1"))
+         ;; Now query for it; the teach-back's stored body is parsed
+         ;; through the same parser. If the renderer dropped keywords,
+         ;; this parse fails.
+         (query-bytes  #"(meta (query (speak? kw-test)))")
+         (query-result (submit! query-bytes #"asker-1"))
+         (query-receipt (ok-receipt query-result))
+         (teach-back   (parse-reply query-receipt)))
+    (is-equal 'meta-message (maps:get 'kind teach-back))
+    (is-equal #"teach"      (maps:get 'operation teach-back))
+    (is-equal #"kw-test"    (maps:get 'dialect_name teach-back))))
+
 (deftest query-for-unknown-dialect-replies-error
   (start-stack)
   (let* ((query-bytes   #"(meta (query (speak? definitely-not-taught)))")

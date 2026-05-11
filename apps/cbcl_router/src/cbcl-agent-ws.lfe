@@ -98,7 +98,7 @@
   ;; for dialect-push announcements — must be handled here (not at
   ;; the dispatcher) because we need the connected pid.
   (case (maps:get 'kind message 'unknown)
-    ('meta-message (handle-meta message state))
+    ('meta-message (handle-meta message bytes state))
     (_
      (let ((inner (maps:get 'message message message)))
        (let ((performative (maps:get 'performative inner 'undefined))
@@ -114,13 +114,21 @@
            (#"error"  (handle-terminal 'error inner bytes state))
            (_         (tuple 'ok state))))))))
 
-(defun handle-meta (message state)
-  ;; Subscribe is the only meta op the agent-ws handles directly —
-  ;; it has to live here to capture the WS pid. Everything else
-  ;; (teach, query) flows through the dispatcher.
+(defun handle-meta (message bytes state)
+  ;; Subscribe is special — it must live here to capture the WS pid
+  ;; (the subscription store needs the pid to push frames back).
+  ;; Every other meta op (teach, query, define) flows through the
+  ;; dispatcher so it can run against the dialect store / receipt log.
   (case (maps:get 'operation message 'undefined)
     (#"subscribe" (handle-subscribe message state))
-    (_            (tuple 'ok state))))
+    (_            (forward-to-dispatcher message bytes state))))
+
+(defun forward-to-dispatcher (message bytes state)
+  (let ((principal (maps:get 'principal state 'undefined)))
+    ;; Fire-and-discard result — meta replies are written to the
+    ;; receipt log by the dispatcher; the agent reads via /receipts.
+    (catch (cbcl-dispatcher:submit message bytes principal #"ws-meta"))
+    (tuple 'ok state)))
 
 (defun handle-subscribe (message state)
   (let ((agent-id (maps:get 'agent-id state 'undefined))

@@ -233,8 +233,11 @@
 ;; --------------------------------------------------------------------
 
 ;; Plain reply for control/error responses: (reply @<asker> "<status>" :k v ...).
-(defun write-meta-reply (receipt-id asker result)
-  (let* ((status (case result
+;; `asker` is normalised to a binary id — the auth layer returns a
+;; principal map (#{id, iss, scope}) while tests pass bare binaries.
+(defun write-meta-reply (receipt-id asker-in result)
+  (let* ((asker  (principal->id asker-in))
+         (status (case result
                    ((tuple 'ok _)    #"ok")
                    ((tuple 'error _) #"error")))
          (kvs    (case result
@@ -252,8 +255,9 @@
 
 ;; Answer (meta (query (speak? X))) by teaching the stored define back.
 ;; The body field of the row is already canonical bytes from the store.
-(defun write-teach-back (receipt-id asker row)
-  (let* ((define-bytes (element 4 row))
+(defun write-teach-back (receipt-id asker-in row)
+  (let* ((asker        (principal->id asker-in))
+         (define-bytes (element 4 row))
          (bytes        (iolist_to_binary
                          (list #"(meta (teach @" asker #" "
                                define-bytes #"))")))
@@ -265,6 +269,19 @@
                             'params       (map #"thread"
                                                (tuple 'string receipt-id)))))
     (cbcl-storage:append-terminal 'reply message bytes)))
+
+;; Principal normalisation. cbcl-auth returns #{id, iss, scope} on
+;; successful authentication; tests and internal callers may pass a
+;; bare binary id. Returns the binary id, or <<"unknown">> as a last
+;; resort so we still produce a syntactically valid CBCL frame.
+(defun principal->id (p)
+  (cond
+    ((is_binary p) p)
+    ((is_map p)
+     (case (maps:get 'id p 'undefined)
+       (b (when (is_binary b)) b)
+       (_ #"unknown")))
+    ('true #"unknown")))
 
 (defun render-reply-bytes (recipient status kvs)
   (let ((kvs-iol (lists:map

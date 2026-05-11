@@ -9,6 +9,10 @@
 ;;;;
 ;;;; AST shape (mirrors what nif->lfe-meta sees):
 ;;;;   - {symbol, Bin}    -> Bin
+;;;;   - {keyword, Bin}   -> ":Bin"   (cbcl-erl tags `:base` etc.;
+;;;;                         dialect definitions like (define foo :base
+;;;;                         cbcl) carry keyword atoms that must round-
+;;;;                         trip into valid CBCL, not Erlang term form)
 ;;;;   - {string, Bin}    -> "<escaped>"
 ;;;;   - {integer, N}     -> integer_to_binary
 ;;;;   - {float, F}       -> io_lib:format("~p")
@@ -24,6 +28,7 @@
 
 (defun render
   (((tuple 'symbol s))    s)
+  (((tuple 'keyword s))   (iolist_to_binary (list #":" s)))
   (((tuple 'string s))    (iolist_to_binary (list #"\"" (escape s) #"\"")))
   (((tuple 'integer n))   (integer_to_binary n))
   (((tuple 'float f))     (iolist_to_binary (io_lib:format "~p" (list f))))
