@@ -62,6 +62,20 @@ The router is the security + routing boundary between untrusted ingress (Slack, 
 
 Producers authenticate once over HTTPS. Agents register a capability over WSS. The router fans messages between them and persists receipts. Each WebSocket is one BEAM process (~4 KB); a disconnect kills that process and the dispatcher learns via registry monitor. Capability ≡ dialect — agents only see frames for the dialects they registered, and producers can't address agents by name.
 
+### Endpoints
+
+| Endpoint | Method | Purpose |
+|---|---|---|
+| `/ingress/v1/messages` | `POST` | Producer entry — submit a CBCL ask, get `{receipt_id, dispatched_to}` back |
+| `/receipts/:receipt_id` | `GET` | Retrieve the full message sequence for a receipt as newline-delimited CBCL |
+| `/agent/v1` | `GET` (WS) | Agent connection — hello, dispatch, reply, meta frames |
+| `/auth/v1/*` | `GET` / `POST` | Challenge issuance, signed-challenge verification, router pubkey |
+| `/admin/v1/*` | `GET` / `POST` | Enrolment mnemonics, agent listing, revocation |
+| `/healthz`, `/readyz` | `GET` | Liveness + readiness probes |
+| `/metrics` | `GET` | Prometheus exposition |
+
+Full request/response contract for the public endpoints in [docs/HTTP-API.md](docs/HTTP-API.md); auth-shell surfaces in [docs/AGENT-AUTH.md](docs/AGENT-AUTH.md).
+
 For the OTP supervision tree, request flow, deployment topology, and SPEC-009 dialect-distribution detail, see:
 
 - [specs/SPEC-001-router-spec.md](specs/SPEC-001-router-spec.md) — request flow + capability model
@@ -143,36 +157,9 @@ Deploy with `fly deploy`. See [docs/DEPLOY-FLY.md](docs/DEPLOY-FLY.md) for the f
 
 ## Status
 
-Working substrate. The router parses, dispatches, distributes dialects, and stays up under supervision; **205 tests pass** (parser oracle, crypto, auth shell, dispatcher, dialect distribution, end-to-end).
+Working substrate. The router parses, dispatches, distributes dialects, authenticates agents via SPAKE2 onboarding + Ed25519 challenge/response, and stays up under supervision; **205 tests pass**.
 
-Implemented:
-
-- [x] OTP supervision topology
-- [x] HTTP ingress endpoint accepting CBCL bytes
-- [x] WebSocket agent connection (hello, message routing, meta-frame forwarding)
-- [x] Full CBCL grammar: Layer 1 (S-expr + CSEXP), Layer 2 (simple / meta / wrapped messages), Layer 3 (dialect definitions), canonical serialiser
-- [x] Differential testing against the Lean-derived oracle from [cbcl-rs](https://codeberg.org/anuna/cbcl-rs) — **156/156** vectors green, plus `fuzz_against_lean.py` driving the live Lean binary (see [docs/PARSER-STATUS.md](docs/PARSER-STATUS.md))
-- [x] R1–R4 safety-constraint verification: no-recursion, resource bounds, core preservation, Ed25519 signatures
-- [x] ETS-backed receipt log with `(receipt_id, seq)` keys
-- [x] Shared-secret auth stub (accepts `Bearer shr_<key>.<secret>`)
-- [x] Dispatcher with dialect-keyed routing — least-loaded + thread-affinity selection (SPEC-001 REQ-008): a frame in dialect X goes to the agent advertising X with the lowest in-flight count; a follow-up carrying `:thread R` whose original handler still owns the work routes back there. Affinity is scoped to dialect — a thread can't smuggle dialect-Y work to an X-only agent.
-- [x] Dialect distribution (SPEC-009) slices 1 + 2 + 3 — `(meta (teach …))` registration with content-addressed (SHA-256) digest, `(meta (query (speak? …)))` discovery, `(meta (query (list)))` enumeration, `(meta (subscribe …))` push fan-out to subscribed agents on new teach (exact / prefix / wildcard patterns), `(meta (unsubscribe))` explicit leave scoped to the current WebSocket pid
-
-Stubbed or missing:
-
-- [ ] R5 shape + causal verification
-- [ ] Supervision policies (fail_stop, redispatch)
-- [ ] RFC 9421 webhook signing
-- [ ] JWT authenticator
-- [ ] DID authenticator
-- [ ] Argon2id for shared-secret verification (currently constant-time eq on plaintext)
-- [ ] Firehose subscription endpoint
-- [ ] Peer-to-peer `(meta (teach @<other-agent> …))` forwarding — SPEC-009 follow-up; the recipient resolves correctly but the proxy returns `agent-teach-proxy-not-implemented` until the WS push is wired
-- [ ] Authority gating for SPEC-009 teaches (currently any authenticated principal; teaching principal is recorded for audit)
-- [ ] Prometheus metrics
-- [ ] Mnesia substrate — dialect store, subscription store, and receipt log are ETS-only; lost on restart
-
-**Capacity (estimated, not benchmarked).** From code inspection on the current Fly target (shared-cpu-1x, 512 MB): every ingress message serialises through a single `cbcl-dispatcher` gen_server, and agent selection does an `ets:tab2list` scan of the registry — so throughput sits around **a few hundred to ~2k msg/sec sustained**, and **~5–10k concurrent agent WebSockets** before selection latency dominates. Cowboy `max_connections` and BEAM scheduler flags (`+K`, `+sbt`) are untuned and would need raising to push past that. No load harness has been run; these are architectural ceilings, not measurements.
+See [docs/status.md](docs/status.md) for the full implemented / missing checklist and capacity estimates.
 
 ## References
 
