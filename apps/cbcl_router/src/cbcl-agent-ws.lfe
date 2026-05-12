@@ -115,13 +115,14 @@
            (_         (tuple 'ok state))))))))
 
 (defun handle-meta (message bytes state)
-  ;; Subscribe is special — it must live here to capture the WS pid
-  ;; (the subscription store needs the pid to push frames back).
-  ;; Every other meta op (teach, query, define) flows through the
-  ;; dispatcher so it can run against the dialect store / receipt log.
+  ;; Subscribe / unsubscribe are special — they must live here to act
+  ;; on the WS pid's subscription entry. Every other meta op (teach,
+  ;; query, define) flows through the dispatcher so it can run against
+  ;; the dialect store / receipt log.
   (case (maps:get 'operation message 'undefined)
-    (#"subscribe" (handle-subscribe message state))
-    (_            (forward-to-dispatcher message bytes state))))
+    (#"subscribe"   (handle-subscribe message state))
+    (#"unsubscribe" (handle-unsubscribe state))
+    (_              (forward-to-dispatcher message bytes state))))
 
 (defun forward-to-dispatcher (message bytes state)
   ;; The dispatcher handles meta-teach / meta-query synchronously
@@ -177,6 +178,18 @@
        (tuple 'ok state))
       (_
        (cbcl-subscription-store:subscribe agent-id (self) pattern)
+       (tuple 'ok state)))))
+
+(defun handle-unsubscribe (state)
+  ;; SPEC-009 slice 3. Drop the agent's subscription explicitly while
+  ;; keeping the WebSocket alive. No-op before hello or for an agent
+  ;; that never subscribed. Like subscribe, this meta op is silent; a
+  ;; stale-pid store result means this WS no longer owns the row.
+  (let ((agent-id (maps:get 'agent-id state 'undefined)))
+    (case agent-id
+      ('undefined (tuple 'ok state))
+      (_
+       (cbcl-subscription-store:unsubscribe agent-id (self))
        (tuple 'ok state)))))
 
 (defun handle-hello (message state)

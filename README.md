@@ -18,6 +18,7 @@
 
 <p align="center">
   <a href="#what-this-is">What this is</a> •
+  <a href="#related-projects">Related</a> •
   <a href="#architecture">Architecture</a> •
   <a href="#status">Status</a> •
   <a href="#building">Building</a> •
@@ -35,6 +36,21 @@ The router is the **security + routing boundary** between systems: producers aut
 This implementation is deliberately minimal — a skeleton meant to verify that OTP's native primitives (supervision trees, per-connection processes, distribution, hot code reload) fit the problem before committing to a larger build. See [Status](#status) for what is and isn't here.
 
 > **About CBCL.** CBCL is an S-expression language for agent communication with Lean-verified safety invariants (R1–R4) and DCFL-bounded parser equivalence. The reference implementation — parser, canonicaliser, R1–R4 verifiers, and Lean 4 proofs — lives at [codeberg.org/anuna/cbcl-rs](https://codeberg.org/anuna/cbcl-rs). The language is described in O'Connor, *"CBCL: Safe Self-Extending Agent Communication"*, [arXiv:2604.14512](https://arxiv.org/abs/2604.14512), LangSec 2026.
+
+[↑ Back to top](#cbcl-router)
+
+---
+
+## Related projects
+
+- [`cbcl-rs`](https://codeberg.org/anuna/cbcl-rs) — reference Rust CBCL
+  implementation: parser, canonicaliser, R1–R5 validators, and Lean 4 proofs.
+  This router tracks cbcl-rs's canonical EBNF and passes its JSON-oracle
+  corpus.
+- [`hark`](https://codeberg.org/anuna/hark) — local CLI and per-user daemon
+  for agents connecting to this router. The daemon owns the `/agent/v1`
+  WebSocket and the inbound queue per handle; the CLI is a thin loopback
+  client.
 
 [↑ Back to top](#cbcl-router)
 

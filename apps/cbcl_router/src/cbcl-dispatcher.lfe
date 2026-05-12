@@ -203,10 +203,9 @@
      (tuple 'error 'no-agent-for-recipient))))
 
 (defun handle-query (message bytes principal reply-to)
-  ;; Slice 1 supports the `speak?` query type with a single dialect
-  ;; name. Resolve against the router's store. If found, reply by
-  ;; teaching the asker back the stored define. If not found, reply
-  ;; with an error indicating the router doesn't speak it.
+  ;; SPEC-009 slice 1 supports the `speak?` query type with a single
+  ;; dialect name. Slice 3 adds `list` for enumeration. Resolve against
+  ;; the router's store.
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability #"meta:query")
@@ -214,6 +213,17 @@
          (dname      (maps:get 'dialect_name message 'undefined)))
     (cbcl-storage:append-ask receipt-id seq message bytes principal)
     (cond
+      ((andalso (=:= qtype #"list") (=:= dname 'undefined))
+       (handle-query-list receipt-id reply-to)
+       (tuple 'ok receipt-id seq capability #"router"))
+      ((=:= qtype #"list")
+       ;; The wire form is `(query (list))` with no name parameter, but
+       ;; the parser's generic two-symbol query clause happily produces
+       ;; a dname for `(list foo)`. Reject here rather than silently
+       ;; treating an arg-bearing list query as a successful enumeration.
+       (write-meta-reply receipt-id reply-to
+                         (tuple 'error #"list-takes-no-arguments"))
+       (tuple 'ok receipt-id seq capability #"router"))
       ((=/= qtype #"speak?")
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"unsupported-query-type"))
@@ -233,6 +243,19 @@
             ((tuple 'ok row)
              (write-teach-back receipt-id reply-to row)
              (tuple 'ok receipt-id seq capability #"router")))))))))
+
+(defun handle-query-list (receipt-id reply-to)
+  ;; Reply with a space-separated list of every dialect name in the
+  ;; store plus a count so an empty store is unambiguous. Names are
+  ;; parser symbols, so they cannot contain spaces; this keeps the
+  ;; response on the existing key=value renderer until the protocol
+  ;; needs richer rows (digest, principal, registered-at).
+  (let* ((rows  (cbcl-dialect-store:list-all))
+         (names (lists:map (lambda (r) (element 2 r)) rows))
+         (joined (iolist_to_binary (lists:join #" " names))))
+    (write-meta-reply receipt-id reply-to
+                      (tuple 'ok (list (tuple #"names" joined)
+                                       (tuple #"count" (length names)))))))
 
 ;; --------------------------------------------------------------------
 ;; agent dispatch (non-meta dialect-wrapped frames)

@@ -106,6 +106,35 @@
     (exit sub-pid 'normal)))
 
 ;; --------------------------------------------------------------------
+;; regression: unsubscribe must only remove current WS pid
+;; --------------------------------------------------------------------
+
+(deftest stale-pid-unsubscribe-does-not-remove-reconnected-subscription
+  (start-stack)
+  (let* ((test-pid (self))
+         (agent-id #"slice3-unsub-race")
+         (pid-old  (spawn (lambda () (subscriber-loop test-pid))))
+         (pid-new  (spawn (lambda () (subscriber-loop test-pid)))))
+    (cbcl-subscription-store:subscribe agent-id pid-old #"old-*")
+    (cbcl-subscription-store:subscribe agent-id pid-new #"new-*")
+
+    ;; A stale connection for the same agent-id must not remove the
+    ;; replacement subscription, which is tied to pid-new.
+    (is-equal (tuple 'error 'stale-pid)
+              (cbcl-subscription-store:unsubscribe agent-id pid-old))
+    (case (ets:lookup 'cbcl-subscriptions agent-id)
+      ((cons row _)
+       (is-equal pid-new  (element 2 row))
+       (is-equal #"new-*" (element 3 row)))
+      (() (error 'subscription-illegally-removed)))
+
+    ;; The current pid can still unsubscribe normally.
+    (is-equal 'ok (cbcl-subscription-store:unsubscribe agent-id pid-new))
+    (is-equal '() (ets:lookup 'cbcl-subscriptions agent-id))
+    (exit pid-old 'normal)
+    (exit pid-new 'normal)))
+
+;; --------------------------------------------------------------------
 ;; regression: stale-pid terminal must not decr current session
 ;; --------------------------------------------------------------------
 
@@ -480,6 +509,55 @@
          (reason        (param-str params #"reason")))
     (is-equal (tuple 'string #"error") (maps:get 'content reply))
     (is-equal #"router-does-not-speak" reason)))
+
+;; --------------------------------------------------------------------
+;; SPEC-009 slice 3 — list query and unsubscribe op
+;; --------------------------------------------------------------------
+
+(deftest slice-3-query-list-returns-known-dialect-names
+  (start-stack)
+  ;; Teach two dialects so list has multiple rows.
+  (submit! #"(meta (teach @router (define foo (cbcl) @author)))" #"prod-a")
+  (submit! #"(meta (teach @router (define bar (cbcl) @author)))" #"prod-b")
+  (let* ((result  (submit! #"(meta (query (list)))" #"asker"))
+         (receipt (ok-receipt result))
+         (reply   (parse-reply receipt))
+         (params  (maps:get 'params reply))
+         (names   (param-str params #"names"))
+         (count   (param-str params #"count")))
+    (is-equal #"meta:query" (ok-capability result))
+    (is-equal (tuple 'string #"ok") (maps:get 'content reply))
+    (is (is_binary names))
+    (is (>= (binary_to_integer count) 2))
+    (is (=/= 'nomatch (binary:match names #"foo")))
+    (is (=/= 'nomatch (binary:match names #"bar")))))
+
+(deftest slice-3-query-list-rejects-arg-bearing-form
+  (start-stack)
+  ;; The parser's generic two-symbol query clause produces
+  ;; query_type=#"list", dialect_name=#"foo" for `(query (list foo))`.
+  ;; The dispatcher must reject this rather than silently returning
+  ;; the full enumeration.
+  (submit! #"(meta (teach @router (define foo (cbcl) @author)))" #"prod-a")
+  (let* ((result  (submit! #"(meta (query (list foo)))" #"asker"))
+         (receipt (ok-receipt result))
+         (reply   (parse-reply receipt))
+         (params  (maps:get 'params reply))
+         (reason  (param-str params #"reason")))
+    (is-equal (tuple 'string #"error") (maps:get 'content reply))
+    (is-equal #"list-takes-no-arguments" reason)))
+
+(deftest slice-3-meta-unsubscribe-parses
+  ;; The wire form `(meta (unsubscribe))` must round-trip through the
+  ;; parser to `{operation: "unsubscribe"}` so the WS layer's
+  ;; handle-meta dispatch picks it up.
+  (let ((parsed (cbcl-parser:parse-message #"(meta (unsubscribe))")))
+    (case parsed
+      ((tuple 'ok msg)
+       (is-equal 'meta-message (maps:get 'kind msg))
+       (is-equal #"unsubscribe" (maps:get 'operation msg)))
+      (other
+       (error (tuple 'unsubscribe-parse-failed other))))))
 
 ;; --------------------------------------------------------------------
 ;; fixture + helpers
