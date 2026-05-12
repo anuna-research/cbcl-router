@@ -183,8 +183,8 @@
 (defun handle-unsubscribe (state)
   ;; SPEC-009 slice 3. Drop the agent's subscription explicitly while
   ;; keeping the WebSocket alive. No-op before hello or for an agent
-  ;; that never subscribed — the subscription store's unsubscribe is
-  ;; itself idempotent.
+  ;; that never subscribed. Like subscribe, this meta op is silent; a
+  ;; stale-pid store result means this WS no longer owns the row.
   (let ((agent-id (maps:get 'agent-id state 'undefined)))
     (case agent-id
       ('undefined (tuple 'ok state))

@@ -120,7 +120,8 @@
 
     ;; A stale connection for the same agent-id must not remove the
     ;; replacement subscription, which is tied to pid-new.
-    (cbcl-subscription-store:unsubscribe agent-id pid-old)
+    (is-equal (tuple 'error 'stale-pid)
+              (cbcl-subscription-store:unsubscribe agent-id pid-old))
     (case (ets:lookup 'cbcl-subscriptions agent-id)
       ((cons row _)
        (is-equal pid-new  (element 2 row))
@@ -128,7 +129,7 @@
       (() (error 'subscription-illegally-removed)))
 
     ;; The current pid can still unsubscribe normally.
-    (cbcl-subscription-store:unsubscribe agent-id pid-new)
+    (is-equal 'ok (cbcl-subscription-store:unsubscribe agent-id pid-new))
     (is-equal '() (ets:lookup 'cbcl-subscriptions agent-id))
     (exit pid-old 'normal)
     (exit pid-new 'normal)))
@@ -522,10 +523,12 @@
          (receipt (ok-receipt result))
          (reply   (parse-reply receipt))
          (params  (maps:get 'params reply))
-         (names   (param-str params #"names")))
+         (names   (param-str params #"names"))
+         (count   (param-str params #"count")))
     (is-equal #"meta:query" (ok-capability result))
     (is-equal (tuple 'string #"ok") (maps:get 'content reply))
     (is (is_binary names))
+    (is (>= (binary_to_integer count) 2))
     (is (=/= 'nomatch (binary:match names #"foo")))
     (is (=/= 'nomatch (binary:match names #"bar")))))
 

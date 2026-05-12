@@ -53,8 +53,9 @@
     (tuple 'subscribe agent-id pid pattern)))
 
 ;; Drop the subscription for an agent-id explicitly, but only when the
-;; caller owns the currently registered WebSocket pid. Auto-cleanup on
-;; process death also works via monitor — this is for orderly leave.
+;; caller owns the currently registered WebSocket pid. Returns
+;; {error, stale-pid} for a mismatched pid so direct callers can detect
+;; reconnect races. Auto-cleanup on process death also works via monitor.
 (defun unsubscribe (agent-id pid)
   (gen_server:call 'cbcl-subscription-store
     (tuple 'unsubscribe agent-id pid)))
@@ -106,7 +107,7 @@
            (ets:delete (TABLE) agent-id)
            (tuple 'reply 'ok state1)))
         ('false
-         (tuple 'reply 'ok state))))))
+         (tuple 'reply (tuple 'error 'stale-pid) state))))))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown) state)))
 

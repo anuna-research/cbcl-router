@@ -238,15 +238,16 @@
 
 (defun handle-query-list (receipt-id reply-to)
   ;; Reply with a space-separated list of every dialect name in the
-  ;; store. Simple shape so it rides the existing write-meta-reply
-  ;; key=value renderer. A richer response (digest, principal,
-  ;; registered-at per row) can grow later — start with the names so
-  ;; agents can immediately drive `speak?` against the returned set.
+  ;; store plus a count so an empty store is unambiguous. Names are
+  ;; parser symbols, so they cannot contain spaces; this keeps the
+  ;; response on the existing key=value renderer until the protocol
+  ;; needs richer rows (digest, principal, registered-at).
   (let* ((rows  (cbcl-dialect-store:list-all))
          (names (lists:map (lambda (r) (element 2 r)) rows))
          (joined (iolist_to_binary (lists:join #" " names))))
     (write-meta-reply receipt-id reply-to
-                      (tuple 'ok (list (tuple #"names" joined))))))
+                      (tuple 'ok (list (tuple #"names" joined)
+                                       (tuple #"count" (length names)))))))
 
 ;; --------------------------------------------------------------------
 ;; agent dispatch (non-meta dialect-wrapped frames)
