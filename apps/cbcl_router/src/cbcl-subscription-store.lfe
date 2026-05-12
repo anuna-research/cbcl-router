@@ -25,7 +25,7 @@
   (export
     (start_link 0)
     (subscribe 3)
-    (unsubscribe 1)
+    (unsubscribe 2)
     (matching 1)
     (list-all 0))
   (export
@@ -52,11 +52,12 @@
   (gen_server:call 'cbcl-subscription-store
     (tuple 'subscribe agent-id pid pattern)))
 
-;; Drop the subscription for an agent-id explicitly. Auto-cleanup on
+;; Drop the subscription for an agent-id explicitly, but only when the
+;; caller owns the currently registered WebSocket pid. Auto-cleanup on
 ;; process death also works via monitor — this is for orderly leave.
-(defun unsubscribe (agent-id)
-  (gen_server:cast 'cbcl-subscription-store
-    (tuple 'unsubscribe agent-id)))
+(defun unsubscribe (agent-id pid)
+  (gen_server:call 'cbcl-subscription-store
+    (tuple 'unsubscribe agent-id pid)))
 
 ;; Return [{agent-id, pid}, ...] for subscribers whose pattern matches
 ;; the given dialect name.
@@ -95,14 +96,21 @@
           (state2   (maps:put 'monitors (maps:put ref agent-id monitors) state1)))
      (ets:insert (TABLE) (tuple agent-id pid pattern ref now))
      (tuple 'reply 'ok state2)))
+  (((tuple 'unsubscribe agent-id pid) _from state)
+   (case (ets:lookup (TABLE) agent-id)
+     (() (tuple 'reply 'ok state))
+     ((cons row _)
+      (case (=:= (element 2 row) pid)
+        ('true
+         (let ((state1 (drop-monitor-for agent-id state)))
+           (ets:delete (TABLE) agent-id)
+           (tuple 'reply 'ok state1)))
+        ('false
+         (tuple 'reply 'ok state))))))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown) state)))
 
 (defun handle_cast
-  (((tuple 'unsubscribe agent-id) state)
-   (let ((state1 (drop-monitor-for agent-id state)))
-     (ets:delete (TABLE) agent-id)
-     (tuple 'noreply state1)))
   ((_msg state)
    (tuple 'noreply state)))
 

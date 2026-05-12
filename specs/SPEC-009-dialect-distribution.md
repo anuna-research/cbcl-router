@@ -79,11 +79,11 @@ Subscription is itself a capability declaration of intent — "I'd like to becom
 
 | Concern                                                  | Module                                                                |
 | -------------------------------------------------------- | --------------------------------------------------------------------- |
-| Meta-grammar shape translation (NIF → LFE map)           | `cbcl-parser.lfe` — `nif->lfe-meta`, adds `teach` and `subscribe` clauses alongside `define`/`query` |
-| Meta dispatch (`teach` to `@router`, `query` `speak?`)   | `cbcl-dispatcher.lfe` — `handle-meta`, `handle-teach`, `handle-query` |
-| Subscribe handling (needs WS pid)                        | `cbcl-agent-ws.lfe` — `handle-meta`, `handle-subscribe` + `push-teach` info clause |
+| Meta-grammar shape translation (NIF → LFE map)           | `cbcl-parser.lfe` — `nif->lfe-meta`, adds `teach`, `subscribe`, `unsubscribe`, and `query list` clauses |
+| Meta dispatch (`teach` to `@router`, `query`)            | `cbcl-dispatcher.lfe` — `handle-meta`, `handle-teach`, `handle-query` |
+| Subscribe / unsubscribe handling (needs WS pid)          | `cbcl-agent-ws.lfe` — `handle-meta`, `handle-subscribe`, `handle-unsubscribe` + `push-teach` info clause |
 | Content-addressed store                                  | `cbcl-dialect-store.lfe` — `teach/3`, `fetch/1`, `resolve-name/1`, `list-all/0` |
-| Subscription registry                                    | `cbcl-subscription-store.lfe` — `subscribe/3`, `unsubscribe/1`, `matching/1`, process-monitor cleanup |
+| Subscription registry                                    | `cbcl-subscription-store.lfe` — `subscribe/3`, `unsubscribe/2`, `matching/1`, process-monitor cleanup |
 | Push fan-out on teach                                    | `cbcl-dispatcher.lfe` — `announce-to-subscribers`, `push-teach-to-subscriber` |
 | Canonical render for digest stability                    | `cbcl-sexpr-render.lfe` — stop-gap until cbcl-erl exposes a serializer |
 | Registry collapse (capability ≡ dialect)                 | `cbcl-agent-registry.lfe` — `register/4` drops separate `capabilities` field |

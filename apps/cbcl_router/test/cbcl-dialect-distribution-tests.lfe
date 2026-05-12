@@ -106,6 +106,34 @@
     (exit sub-pid 'normal)))
 
 ;; --------------------------------------------------------------------
+;; regression: unsubscribe must only remove current WS pid
+;; --------------------------------------------------------------------
+
+(deftest stale-pid-unsubscribe-does-not-remove-reconnected-subscription
+  (start-stack)
+  (let* ((test-pid (self))
+         (agent-id #"slice3-unsub-race")
+         (pid-old  (spawn (lambda () (subscriber-loop test-pid))))
+         (pid-new  (spawn (lambda () (subscriber-loop test-pid)))))
+    (cbcl-subscription-store:subscribe agent-id pid-old #"old-*")
+    (cbcl-subscription-store:subscribe agent-id pid-new #"new-*")
+
+    ;; A stale connection for the same agent-id must not remove the
+    ;; replacement subscription, which is tied to pid-new.
+    (cbcl-subscription-store:unsubscribe agent-id pid-old)
+    (case (ets:lookup 'cbcl-subscriptions agent-id)
+      ((cons row _)
+       (is-equal pid-new  (element 2 row))
+       (is-equal #"new-*" (element 3 row)))
+      (() (error 'subscription-illegally-removed)))
+
+    ;; The current pid can still unsubscribe normally.
+    (cbcl-subscription-store:unsubscribe agent-id pid-new)
+    (is-equal '() (ets:lookup 'cbcl-subscriptions agent-id))
+    (exit pid-old 'normal)
+    (exit pid-new 'normal)))
+
+;; --------------------------------------------------------------------
 ;; regression: stale-pid terminal must not decr current session
 ;; --------------------------------------------------------------------
 
@@ -482,7 +510,7 @@
     (is-equal #"router-does-not-speak" reason)))
 
 ;; --------------------------------------------------------------------
-;; SPEC-009 slice 3 — cbcl-router dialect, list query, unsubscribe op
+;; SPEC-009 slice 3 — list query and unsubscribe op
 ;; --------------------------------------------------------------------
 
 (deftest slice-3-query-list-returns-known-dialect-names

@@ -189,7 +189,7 @@
     (case agent-id
       ('undefined (tuple 'ok state))
       (_
-       (cbcl-subscription-store:unsubscribe agent-id)
+       (cbcl-subscription-store:unsubscribe agent-id (self))
        (tuple 'ok state)))))
 
 (defun handle-hello (message state)
