@@ -532,6 +532,21 @@
     (is (=/= 'nomatch (binary:match names #"foo")))
     (is (=/= 'nomatch (binary:match names #"bar")))))
 
+(deftest slice-3-query-list-rejects-arg-bearing-form
+  (start-stack)
+  ;; The parser's generic two-symbol query clause produces
+  ;; query_type=#"list", dialect_name=#"foo" for `(query (list foo))`.
+  ;; The dispatcher must reject this rather than silently returning
+  ;; the full enumeration.
+  (submit! #"(meta (teach @router (define foo (cbcl) @author)))" #"prod-a")
+  (let* ((result  (submit! #"(meta (query (list foo)))" #"asker"))
+         (receipt (ok-receipt result))
+         (reply   (parse-reply receipt))
+         (params  (maps:get 'params reply))
+         (reason  (param-str params #"reason")))
+    (is-equal (tuple 'string #"error") (maps:get 'content reply))
+    (is-equal #"list-takes-no-arguments" reason)))
+
 (deftest slice-3-meta-unsubscribe-parses
   ;; The wire form `(meta (unsubscribe))` must round-trip through the
   ;; parser to `{operation: "unsubscribe"}` so the WS layer's

@@ -213,8 +213,16 @@
          (dname      (maps:get 'dialect_name message 'undefined)))
     (cbcl-storage:append-ask receipt-id seq message bytes principal)
     (cond
-      ((=:= qtype #"list")
+      ((andalso (=:= qtype #"list") (=:= dname 'undefined))
        (handle-query-list receipt-id reply-to)
+       (tuple 'ok receipt-id seq capability #"router"))
+      ((=:= qtype #"list")
+       ;; The wire form is `(query (list))` with no name parameter, but
+       ;; the parser's generic two-symbol query clause happily produces
+       ;; a dname for `(list foo)`. Reject here rather than silently
+       ;; treating an arg-bearing list query as a successful enumeration.
+       (write-meta-reply receipt-id reply-to
+                         (tuple 'error #"list-takes-no-arguments"))
        (tuple 'ok receipt-id seq capability #"router"))
       ((=/= qtype #"speak?")
        (write-meta-reply receipt-id reply-to
