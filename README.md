@@ -118,24 +118,25 @@ Requires:
   invoking rebar3.
 
 ```bash
-rebar3 compile                    # compile LFE + Erlang + Ristretto NIF
-rebar3 shell                      # interactive development
-rebar3 eunit                      # run unit tests (205 cases)
-rebar3 as prod release            # production release
+make build                        # compile LFE + Erlang + Ristretto NIF
+make shell                        # interactive rebar3 shell
+make test                         # run eunit suite (205 cases)
+make release                      # production OTP release
 ```
+
+Run `make help` for the full target list (`parser-check`, `pin-check`, `fuzz`, `demo`, `clean`).
 
 Parser-parity check (requires the cbcl-rs test vectors; fetched on demand, not vendored):
 
 ```bash
-./scripts/fetch-test-vectors.sh
-echo '(cbcl-vector-diff:run-everything)' | rebar3 lfe repl
+make parser-check
 # → GRAND TOTAL: total=156 pass=156 fail=0
 ```
 
 End-to-end round trip (HTTP ingress → WS agent → receipt):
 
 ```bash
-./scripts/demo.sh
+make demo
 ```
 
 Deploy with `fly deploy`. See [docs/DEPLOY-FLY.md](docs/DEPLOY-FLY.md) for the full procedure and [docs/AGENT-AUTH.md](docs/AGENT-AUTH.md) for the agent enrolment walkthrough.
