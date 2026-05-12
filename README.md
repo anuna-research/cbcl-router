@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://imagedelivery.net/O-SJhBv1S1zUZFvTxrBOhQ/f2374e3e-29cf-4842-63fe-29b1d1316300/smalllogo" alt="cbcl-router logo" width="350">
+</p>
+
 <h1 align="center">cbcl-router</h1>
 
 <p align="center">
@@ -335,6 +339,8 @@ What's stubbed or missing:
 - [ ] Authority gating for SPEC-009 teaches (currently any authenticated principal; teaching principal is recorded for audit)
 - [ ] Prometheus metrics
 - [ ] Mnesia substrate — dialect store, subscription store, and receipt log are ETS-only; lost on restart
+
+**Capacity (estimated, not benchmarked).** From code inspection on the current Fly target (shared-cpu-1x, 512 MB): every ingress message serialises through a single `cbcl-dispatcher` gen_server, and agent selection does an `ets:tab2list` scan of the registry — so throughput sits around **a few hundred to ~2k msg/sec sustained**, and **~5–10k concurrent agent WebSockets** before selection latency dominates. Cowboy `max_connections` and BEAM scheduler flags (`+K`, `+sbt`) are untuned and would need raising to push past that. No load harness has been run; these are architectural ceilings, not measurements.
 
 [↑ Back to top](#cbcl-router)
 
