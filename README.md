@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://imagedelivery.net/O-SJhBv1S1zUZFvTxrBOhQ/f2374e3e-29cf-4842-63fe-29b1d1316300/smalllogo" alt="cbcl-router logo" width="350">
+</p>
+
 <h1 align="center">cbcl-router</h1>
 
 <p align="center">
