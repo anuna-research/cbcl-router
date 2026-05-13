@@ -1,0 +1,273 @@
+;; ============================================================================
+;; Plan: SPEC-041 Message Persistence — implementation coordination
+;; ----------------------------------------------------------------------------
+;; Tracks the work of implementing the pluggable storage backend for the
+;; cbcl-router receipt log, as specified in:
+;;   cbcl-router/specs/SPEC-041-message-persistence.md
+;;
+;; Sliced per the spec's Migration section:
+;;   Slice 1: Behaviour + ETS adapter (preserves current behaviour).
+;;   Slice 2: disk_log backend; default in production config.
+;;   Slice 3: Operational tooling (snapshot/migrate, telemetry wiring).
+;;   Slice 4: (out of scope — Mnesia + external adapters in follow-up specs.)
+;; ============================================================================
+
+(meta plan
+  (id "IMPL-041")
+  (title "SPEC-041 Message Persistence Implementation")
+  (version "0.1.0")
+  (status "active")
+  (created "2026-05-13")
+  (author "agent:hugo")
+  (description
+    "Implement the cbcl_storage_backend Erlang behaviour and the disk_log "
+    "default backend per SPEC-041. Three slices: behaviour + ETS adapter "
+    "(preserves current state), disk_log backend (durable single-node), "
+    "operational tooling. Mnesia and external adapters are out of scope and "
+    "tracked in follow-up implementation specs."))
+
+;; ----------------------------------------------------------------------------
+;; Agents
+;; ----------------------------------------------------------------------------
+(given agent-hugo-available)
+(given agent-reviewer-available)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 1: behaviour and ETS adapter
+;; ----------------------------------------------------------------------------
+(given task-define-behaviour)
+(given task-extract-entry-purity)
+(given task-impl-ets-adapter)
+(given task-refactor-cbcl-storage)
+(given task-slice-1-tests)
+(given task-slice-1-review)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 2: disk_log backend
+;; ----------------------------------------------------------------------------
+(given task-impl-disk-log-backend)
+(given task-fsync-write-semantics)
+(given task-crash-recovery-tests)
+(given task-langsec-grammar-tests)
+(given task-perf-benchmarks)
+(given task-slice-2-adversarial-review)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 3: operational tooling
+;; ----------------------------------------------------------------------------
+(given task-observability-metrics)
+(given task-readyz-integration)
+(given task-config-and-defaults)
+(given task-runbook)
+(given task-fly-deployment-config)
+
+;; ============================================================================
+;; Task metadata
+;; ============================================================================
+
+(meta task-define-behaviour
+  (description "Author cbcl_storage_backend Erlang behaviour matching SPEC-041 CON-001. Include dialyzer specs for every callback.")
+  (acceptance "Behaviour module compiles; dialyzer accepts an example skeleton implementation; behaviour-info/1 returns the documented callbacks.")
+  (validates "REQ-004")
+  (artefact "apps/cbcl_router/src/cbcl_storage_backend.erl"))
+
+(meta task-extract-entry-purity
+  (description "Extract entry parsing and serialisation into pure module cbcl_storage_entry. No I/O; round-trips canonical S-exprs.")
+  (acceptance "Module exists, is xref-clean of any shell imports, mutation-tested with kill-rate >= 0.9 on the parse/serialise round-trip.")
+  (validates "REQ-009 ADR-005")
+  (artefact "apps/cbcl_router/src/cbcl_storage_entry.erl"))
+
+(meta task-impl-ets-adapter
+  (description "Implement cbcl_storage_ets — in-memory backend conforming to the behaviour. Preserves current router behaviour exactly.")
+  (acceptance "Behaviour callbacks pass conformance tests (TEST-001 through TEST-010 modulo durability). Existing receipt-handler tests pass unchanged with this backend.")
+  (validates "REQ-004 REQ-008")
+  (artefact "apps/cbcl_router/src/cbcl_storage_ets.erl"))
+
+(meta task-refactor-cbcl-storage
+  (description "Refactor cbcl-storage.lfe to delegate to the configured backend via behaviour callbacks. Configuration via application env.")
+  (acceptance "Existing functional behaviour preserved; backend swap via application config; no regression in receipt-handler integration tests.")
+  (validates "REQ-004")
+  (artefact "apps/cbcl_router/src/cbcl-storage.lfe"))
+
+(meta task-slice-1-tests
+  (description "Author the test harness covering TEST-001, 002, 003, 004, 005, 008, 010 against the ETS adapter. Property-based for sequence ordering and idempotency.")
+  (acceptance "All listed TEST-### entries green against ETS backend. Property suite exercises 1000+ random write sequences.")
+  (validates "REQ-001 REQ-002 REQ-003 REQ-005 REQ-008 REQ-010")
+  (artefact "apps/cbcl_router/test/cbcl_storage_backend_tests.erl"))
+
+(meta task-slice-1-review
+  (description "Cross-model review of slice 1: behaviour design, pure-core separation, ETS adapter, test coverage. Tier 2 (core business logic).")
+  (acceptance "Reviewing agent in fresh context produces no blocking findings; convergence signal reached.")
+  (validates "PROTO-001 Constitutional Principle 12"))
+
+;; --- slice 2 ----------------------------------------------------------------
+
+(meta task-impl-disk-log-backend
+  (description "Implement cbcl_storage_disk_log. Append-only, fsync-on-write per ADR-004. Schema-version tag per REQ-006.")
+  (acceptance "Behaviour callbacks pass full conformance suite including durability tests. disk_log handle owned per-backend-instance.")
+  (validates "REQ-001 REQ-006 REQ-007 ADR-003 ADR-004")
+  (artefact "apps/cbcl_router/src/cbcl_storage_disk_log.erl"))
+
+(meta task-fsync-write-semantics
+  (description "Verify fsync-then-ack ordering. Property test wrapping the backend with a fault-injection harness to simulate crashes at every internal step.")
+  (acceptance "TEST-007 and TEST-104 green. Property suite explores >= 500 fault-injection sequences.")
+  (validates "REQ-007 NFR-004"))
+
+(meta task-crash-recovery-tests
+  (description "Implement and run the kill-9-then-recover suite for TEST-001 and TEST-103.")
+  (acceptance "TEST-001 green. TEST-103 measured at p95 <= 5s on 1M-entry corpus.")
+  (validates "REQ-001 NFR-003"))
+
+(meta task-langsec-grammar-tests
+  (description "Fuzz the on-disk byte stream as a trust boundary. Verify REQ-009 — corrupted entries surface as {error, {corrupt, Seq}} rather than parse-and-pass.")
+  (acceptance "Coverage-guided fuzzer runs for >= 30 minutes producing zero parse-and-pass successes on malformed inputs. TEST-009 green.")
+  (validates "REQ-009 PROTO-001 Constitutional Principle 14"))
+
+(meta task-perf-benchmarks
+  (description "Run NFR-001 and NFR-002 benchmark suite under sustained 1000 writes/sec load on representative hardware.")
+  (acceptance "TEST-101 p95 <= 10ms, p99 <= 50ms. TEST-102 p95 <= 20ms, p99 <= 100ms. Numbers reproducible across two runs.")
+  (validates "NFR-001 NFR-002"))
+
+(meta task-slice-2-adversarial-review
+  (description "Fresh-context agent attempts to find disk_log-specific behaviours that violate the interface contract. Adversarial testing per PROTO-001 Constitutional Principle 12.")
+  (acceptance "Convergence signal reached — adversary produces only fabricated concerns or restates covered cases.")
+  (validates "PROTO-001 Constitutional Principle 12"))
+
+;; --- slice 3 ----------------------------------------------------------------
+
+(meta task-observability-metrics
+  (description "Wire Prometheus metrics per OBS-001 through OBS-005. Counters and histograms exported under cbcl_storage_* namespace.")
+  (acceptance "Metrics endpoint serves the documented series; histogram buckets match SPEC-041.")
+  (validates "OBS-001 OBS-002 OBS-003 OBS-004 OBS-005")
+  (artefact "apps/cbcl_router/src/cbcl_storage_metrics.erl"))
+
+(meta task-readyz-integration
+  (description "Wire backend health into /readyz per REQ-010.")
+  (acceptance "TEST-010 green. /readyz returns non-200 within one health-check interval when the backend reports unwritable.")
+  (validates "REQ-010"))
+
+(meta task-config-and-defaults
+  (description "Application config for backend selection. Default disk_log in prod, ETS in test. Document via Operator user profile (out of scope: full user docs).")
+  (acceptance "config/prod.config selects disk_log; config/test.config selects ETS; runtime override via env var documented in runbook.")
+  (validates "REQ-004 ADR-001 ADR-003"))
+
+(meta task-runbook
+  (description "Operator runbook covering backend selection, growth observation, recovery, and known degraded-mode behaviours.")
+  (acceptance "Document under docs/runbooks/storage.md; reviewed by operator profile holder.")
+  (artefact "docs/runbooks/storage.md"))
+
+(meta task-fly-deployment-config
+  (description "Update fly.toml and Dockerfile so the disk_log volume is mounted persistently across restarts.")
+  (acceptance "Fly machine restart preserves receipts. TEST-001 passes against the deployed instance.")
+  (validates "REQ-001"))
+
+;; ============================================================================
+;; Readiness rules
+;; ----------------------------------------------------------------------------
+;; A task is ready when its preconditions are satisfied. Slice ordering is
+;; enforced by causal dependencies — slice 2 tasks depend on the behaviour
+;; being defined and on the ETS adapter passing tests.
+;; ============================================================================
+
+(normally r-ready-define-behaviour
+  task-define-behaviour
+  ready-define-behaviour)
+
+(normally r-ready-extract-entry-purity
+  (and task-extract-entry-purity completed-define-behaviour)
+  ready-extract-entry-purity)
+
+(normally r-ready-impl-ets-adapter
+  (and task-impl-ets-adapter
+       completed-define-behaviour
+       completed-extract-entry-purity)
+  ready-impl-ets-adapter)
+
+(normally r-ready-refactor-cbcl-storage
+  (and task-refactor-cbcl-storage completed-impl-ets-adapter)
+  ready-refactor-cbcl-storage)
+
+(normally r-ready-slice-1-tests
+  (and task-slice-1-tests completed-refactor-cbcl-storage)
+  ready-slice-1-tests)
+
+(normally r-ready-slice-1-review
+  (and task-slice-1-review completed-slice-1-tests)
+  ready-slice-1-review)
+
+;; --- slice 2 ----------------------------------------------------------------
+
+(normally r-ready-impl-disk-log-backend
+  (and task-impl-disk-log-backend completed-slice-1-review)
+  ready-impl-disk-log-backend)
+
+(normally r-ready-fsync-write-semantics
+  (and task-fsync-write-semantics completed-impl-disk-log-backend)
+  ready-fsync-write-semantics)
+
+(normally r-ready-crash-recovery-tests
+  (and task-crash-recovery-tests completed-impl-disk-log-backend)
+  ready-crash-recovery-tests)
+
+(normally r-ready-langsec-grammar-tests
+  (and task-langsec-grammar-tests completed-impl-disk-log-backend)
+  ready-langsec-grammar-tests)
+
+(normally r-ready-perf-benchmarks
+  (and task-perf-benchmarks
+       completed-impl-disk-log-backend
+       completed-fsync-write-semantics)
+  ready-perf-benchmarks)
+
+(normally r-ready-slice-2-adversarial-review
+  (and task-slice-2-adversarial-review
+       completed-fsync-write-semantics
+       completed-crash-recovery-tests
+       completed-langsec-grammar-tests
+       completed-perf-benchmarks)
+  ready-slice-2-adversarial-review)
+
+;; --- slice 3 ----------------------------------------------------------------
+
+(normally r-ready-observability-metrics
+  (and task-observability-metrics completed-slice-2-adversarial-review)
+  ready-observability-metrics)
+
+(normally r-ready-readyz-integration
+  (and task-readyz-integration completed-observability-metrics)
+  ready-readyz-integration)
+
+(normally r-ready-config-and-defaults
+  (and task-config-and-defaults completed-slice-2-adversarial-review)
+  ready-config-and-defaults)
+
+(normally r-ready-runbook
+  (and task-runbook completed-readyz-integration completed-config-and-defaults)
+  ready-runbook)
+
+(normally r-ready-fly-deployment-config
+  (and task-fly-deployment-config completed-config-and-defaults)
+  ready-fly-deployment-config)
+
+;; ============================================================================
+;; Assignment rules — agent-hugo handles implementation; reviewer handles review.
+;; Format: assign-to-TASKNAME-AGENT
+;; ============================================================================
+
+(normally r-assign-define-behaviour            (and ready-define-behaviour            agent-hugo-available)     assign-to-define-behaviour-hugo)
+(normally r-assign-extract-entry-purity        (and ready-extract-entry-purity        agent-hugo-available)     assign-to-extract-entry-purity-hugo)
+(normally r-assign-impl-ets-adapter            (and ready-impl-ets-adapter            agent-hugo-available)     assign-to-impl-ets-adapter-hugo)
+(normally r-assign-refactor-cbcl-storage       (and ready-refactor-cbcl-storage       agent-hugo-available)     assign-to-refactor-cbcl-storage-hugo)
+(normally r-assign-slice-1-tests               (and ready-slice-1-tests               agent-hugo-available)     assign-to-slice-1-tests-hugo)
+(normally r-assign-slice-1-review              (and ready-slice-1-review              agent-reviewer-available) assign-to-slice-1-review-reviewer)
+(normally r-assign-impl-disk-log-backend       (and ready-impl-disk-log-backend       agent-hugo-available)     assign-to-impl-disk-log-backend-hugo)
+(normally r-assign-fsync-write-semantics       (and ready-fsync-write-semantics       agent-hugo-available)     assign-to-fsync-write-semantics-hugo)
+(normally r-assign-crash-recovery-tests        (and ready-crash-recovery-tests        agent-hugo-available)     assign-to-crash-recovery-tests-hugo)
+(normally r-assign-langsec-grammar-tests       (and ready-langsec-grammar-tests       agent-hugo-available)     assign-to-langsec-grammar-tests-hugo)
+(normally r-assign-perf-benchmarks             (and ready-perf-benchmarks             agent-hugo-available)     assign-to-perf-benchmarks-hugo)
+(normally r-assign-slice-2-adversarial-review  (and ready-slice-2-adversarial-review  agent-reviewer-available) assign-to-slice-2-adversarial-review-reviewer)
+(normally r-assign-observability-metrics       (and ready-observability-metrics       agent-hugo-available)     assign-to-observability-metrics-hugo)
+(normally r-assign-readyz-integration          (and ready-readyz-integration          agent-hugo-available)     assign-to-readyz-integration-hugo)
+(normally r-assign-config-and-defaults         (and ready-config-and-defaults         agent-hugo-available)     assign-to-config-and-defaults-hugo)
+(normally r-assign-runbook                     (and ready-runbook                     agent-hugo-available)     assign-to-runbook-hugo)
+(normally r-assign-fly-deployment-config       (and ready-fly-deployment-config       agent-hugo-available)     assign-to-fly-deployment-config-hugo)
