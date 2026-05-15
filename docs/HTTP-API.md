@@ -35,7 +35,7 @@ Producer entry point. Authenticates the caller, parses the CBCL body, persists t
 
 - `Authorization: Bearer shr_<key-id>.<secret>` — required. Shared-secret bearer; principal is resolved from the key-id (`config/sys.config` → `shared_secret_keys`).
 - `Content-Type: application/cbcl` — recommended. Body is raw canonical CBCL bytes.
-- `Idempotency-Key: <client-chosen-id>` — optional. Echoed in receipt metadata; not yet enforced for dedupe.
+- `Idempotency-Key: <client-chosen-token>` — optional but **strongly recommended**. Enables safe retry on network failure (see [Idempotent submission](#idempotent-submission) below). Value: 1–255 bytes, printable ASCII (0x21–0x7E) only.
 
 **Body**
 
@@ -43,21 +43,28 @@ Raw CBCL bytes — a `(lang <dialect> (<performative> @router "<verb>" :kw val �
 
 **Response — `202 Accepted`** (`Content-Type: application/json`)
 
+Always carries two HTTP headers:
+
+- `Location: /receipts/v1/<receipt_id>` — RFC 7231 §6.3.3 canonical reference to the receipt resource.
+- `Cache-Control: private, max-age=86400` — hint that producer SDKs may cache the `(Idempotency-Key → 202 response)` mapping locally for 24 hours.
+
 | Field | Type | Notes |
 |---|---|---|
 | `receipt_id` | string | Format `rcp-<16 hex chars>` (8 random bytes hex-encoded). Durable identifier for the whole conversation. |
 | `seq` | integer | Sequence number of this row in the receipt log. Always `0` for the initial ask. |
-| `status` | string | Always `"pending"` on this endpoint — the dispatch is asynchronous. |
+| `status` | string | `"pending"` on a freshly-accepted submission. On an idempotent replay (see below), the receipt's *current* state. |
 | `capability` | string | Derived `<dialect>:<verb>` the dispatcher matched on. |
 | `dispatched_to` | string | Agent-id that received the ask. |
+| `idempotent_replay` | boolean | `false` if the receipt was newly created by this request. `true` if the response is a same-principal retry against an existing receipt (see [Idempotent submission](#idempotent-submission)). |
 
 ```json
 {
-  "receipt_id":    "rcp-76F1A2AA06581E8D",
-  "seq":           0,
-  "status":        "pending",
-  "capability":    "elf:echo",
-  "dispatched_to": "echo-1"
+  "receipt_id":         "rcp-76F1A2AA06581E8D",
+  "seq":                0,
+  "status":             "pending",
+  "capability":         "elf:echo",
+  "dispatched_to":      "echo-1",
+  "idempotent_replay":  false
 }
 ```
 
@@ -71,11 +78,51 @@ The reply is asynchronous — poll `GET /receipts/:receipt_id` to retrieve it.
 | 400 | `no-dialect` | Frame is not dialect-wrapped (`lang …`) |
 | 400 | `no-content` | Performative content slot is missing |
 | 400 | `verb-not-string` | Verb is not a string literal |
+| 400 | `invalid-idempotency-key` | `Idempotency-Key` header present but malformed (empty, > 255 bytes, or contains non-printable / non-ASCII bytes) |
 | 401 | `unauthorized` | Missing or invalid bearer |
 | 403 | `forbidden` | Authz reject (principal not allowed for this capability) |
 | 405 | `method-not-allowed` | Anything but `POST` |
+| 409 | `idempotency-key-conflict` | `Idempotency-Key` already used by a *different* principal. The response body is intentionally minimal — `{type, status, title}` only — and does not disclose any information about the existing receipt. |
 | 429 | `capacity-exceeded` | No agent advertising the requested dialect has spare capacity |
 | 500 | `internal` | Unexpected dispatcher / storage error |
+
+### Idempotent submission
+
+The router accepts the standard `Idempotency-Key` header (per the IETF [Idempotency-Key Header](https://datatracker.ietf.org/doc/draft-ietf-httpapi-idempotency-key-header/) draft). Producers that supply this header get at-most-once execution semantics with at-least-once submission semantics — a retry across a transient failure (network blip, 5xx, ambiguous timeout) returns the *same* receipt without re-dispatching the work.
+
+**Semantics:**
+
+- **Fresh submission** (first time a given `Idempotency-Key` is seen from a principal): `202 Accepted` with `idempotent_replay: false`. The receipt is created and the ask is dispatched normally.
+- **Same-principal retry** (same key submitted again by the same principal): `202 Accepted` with `idempotent_replay: true` and the *same* `receipt_id` as the original. The `status` field reflects the receipt's current state (may have advanced past `"pending"` if dispatch progressed). The retry's body is not re-persisted; no second dispatch is triggered.
+- **Cross-principal collision** (same key from a *different* principal): `409 Conflict`. The response body is constant — it does not disclose the original receipt's id, principal, or state — so the endpoint cannot be used to enumerate other producers' receipts.
+
+**Recipe for producers:**
+
+```python
+import uuid, requests
+key = str(uuid.uuid4())              # Generate a random per-request token
+while True:
+    r = requests.post(URL, headers={"Idempotency-Key": key, ...}, data=body)
+    if r.status_code == 202:
+        body = r.json()
+        if body["idempotent_replay"]:
+            # Already known to the router — work is in flight or done
+            ...
+        receipt = body["receipt_id"]  # Same id across retries
+        break
+    elif r.status_code in (429, 500, 502, 503, 504):
+        time.sleep(backoff); continue
+    else:
+        raise Exception(f"submission failed: {r.status_code}")
+```
+
+**Validation rules** (REQ-001):
+
+- Length 1–255 bytes.
+- Bytes in the range 0x21–0x7E inclusive (printable ASCII, no whitespace, no control characters).
+- Recommended: random tokens (UUIDv4, ULID, base64-encoded 256-bit random). Counter-style keys (`req-1`, `req-2`) work but risk cross-producer collisions returning unnecessary 409s.
+
+**Caching:** producer SDKs may cache the local `(Idempotency-Key → 202 response)` mapping for up to 24 hours per the `Cache-Control: private, max-age=86400` header on every 202. This short-circuits retry traffic at the SDK layer before it reaches the wire.
 
 **Example**
 

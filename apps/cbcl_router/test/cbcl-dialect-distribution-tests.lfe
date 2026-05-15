@@ -469,7 +469,7 @@
            #"(meta (teach @router (define princ-test (cbcl) @author)))")
          (result (submit! teach-bytes principal-map)))
     (case result
-      ((tuple 'ok receipt _seq _cap _to)
+      ((tuple 'ok receipt _seq _cap _to _replay)
        (let* ((reply  (parse-reply receipt))
               (params (maps:get 'params reply)))
          (is-equal #"alice" (maps:get 'recipient reply))
@@ -580,22 +580,29 @@
     (_pid 'ok)))
 
 (defun submit! (bytes principal)
-  (cbcl-dispatcher:submit (parse! bytes) bytes principal #"idem-test"))
+  ;; SPEC-011: pass 'undefined for the idempotency key — legacy tests
+  ;; don't care about dedup, and using a constant key here would cause
+  ;; every test after the first to collide on the same key. The
+  ;; idempotency path itself is exercised in cbcl-idempotency-tests.
+  (cbcl-dispatcher:submit (parse! bytes) bytes principal 'undefined))
 
 (defun parse! (bytes)
   (case (cbcl-parser:parse-message bytes)
     ((tuple 'ok msg) msg)
     (other (error (tuple 'parse-failed bytes other)))))
 
+;; Helpers updated for the SPEC-011 6-tuple shape. The trailing element
+;; is the idempotent_replay boolean; legacy tests never trigger replay so
+;; it's always 'false.
 (defun ok-receipt
-  (((tuple 'ok r _ _ _)) r)
+  (((tuple 'ok r _ _ _ _)) r)
   ((other) (error (tuple 'submit-not-ok other))))
 
 (defun ok-capability
-  (((tuple 'ok _ _ c _)) c))
+  (((tuple 'ok _ _ c _ _)) c))
 
 (defun ok-dispatched-to
-  (((tuple 'ok _ _ _ d)) d))
+  (((tuple 'ok _ _ _ d _)) d))
 
 (defun parse-reply (receipt-id)
   (case (cbcl-storage:get-receipt receipt-id)

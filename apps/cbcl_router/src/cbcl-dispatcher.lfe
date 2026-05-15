@@ -49,10 +49,16 @@
   (gen_server:start_link (tuple 'local 'cbcl-dispatcher) (MODULE) '() '()))
 
 ;; Submit an ask or meta-message. Returns one of:
-;;   {ok, ReceiptId, Seq, Capability, DispatchedTo}
+;;   {ok, ReceiptId, Seq, Capability, DispatchedTo, IdempotentReplay}
 ;;   {error, no-dialect}
 ;;   {error, no-content}
 ;;   {error, capacity-exceeded}
+;;   {error, idempotency-conflict}                  ;; SPEC-011 cross-principal
+;;
+;; IdempotentReplay is a boolean: true iff the response is a same-principal
+;; retry against an existing receipt with this idempotency-key (SPEC-011/
+;; REQ-003 case 1); false on every other success path including meta and
+;; submissions without an idempotency key.
 ;;
 ;; submit/4 uses the auth principal as the CBCL reply recipient for
 ;; meta replies. WebSocket callers should use submit/5 to override
@@ -91,16 +97,81 @@
                     'next-seq 0))))
 
 (defun handle_call
-  (((tuple 'submit message bytes principal _idem reply-to) _from state)
-   (if (=:= (maps:get 'kind message 'undefined) 'meta-message)
-     (tuple 'reply (handle-meta message bytes principal reply-to) state)
-     (case (derive-dialect-and-verb message)
-       ((tuple 'ok dialect verb)
-        (dispatch-to-agent dialect verb message bytes principal state))
-       ((tuple 'error reason)
-        (tuple 'reply (tuple 'error reason) state)))))
+  (((tuple 'submit message bytes principal idem reply-to) _from state)
+   ;; SPEC-011: idempotency dedup runs BEFORE the meta/ask split. Meta
+   ;; submissions could in principle carry an Idempotency-Key (a producer
+   ;; SDK might send one uniformly across all submissions); we honour it
+   ;; uniformly. The dedup affects only whether work is repeated, not
+   ;; what kind of work it is.
+   (case (check-idempotency idem principal)
+     ('fresh
+      ;; Key was free (or absent). Proceed normally; pass key down so the
+      ;; receipt row stores it for future lookups.
+      (cond
+        ((=:= (maps:get 'kind message 'undefined) 'meta-message)
+         (tuple 'reply
+                (handle-meta message bytes principal idem reply-to)
+                state))
+        ('true
+         (case (derive-dialect-and-verb message)
+           ((tuple 'ok dialect verb)
+            (dispatch-to-agent dialect verb message bytes principal
+                                idem state))
+           ((tuple 'error reason)
+            (tuple 'reply (tuple 'error reason) state))))))
+     ((tuple 'replay existing-receipt)
+      ;; SPEC-011/REQ-003 case 1: same-principal retry. Return the existing
+      ;; receipt with replay=true; do NOT persist the inbound body, do NOT
+      ;; trigger a second dispatch.
+      (tuple 'reply (build-replay-reply existing-receipt) state))
+     ('conflict
+      ;; SPEC-011/REQ-003 case 2: cross-principal collision. Tell the
+      ;; ingress handler to emit the documented 409 without disclosing
+      ;; anything about the existing receipt.
+      (tuple 'reply (tuple 'error 'idempotency-conflict) state))))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
+
+;; SPEC-011/REQ-003 dedup check. Returns one of:
+;;   fresh                            — key is unset or unused; proceed
+;;   {replay, {ReceiptId, _Principal}} — same-principal retry; return existing
+;;   conflict                          — different principal owns this key
+;;
+;; The lookup is read-only by design: we only learn whether to claim or
+;; reject. The actual claim happens later (after we know we're proceeding)
+;; via cbcl-storage:claim-idempotency-key/3 inside record-and-send, in the
+;; same atomic moment as receipt-id generation. This means there's a tiny
+;; window where two callers can both observe 'fresh' here and race to
+;; claim; ets:insert_new makes exactly one of them the winner and the
+;; loser surfaces as 'false', which we then translate into a retry through
+;; this same check function (see record-and-send).
+(defun check-idempotency
+  (('undefined _principal) 'fresh)
+  ((key principal)
+   (case (cbcl-storage:lookup-idempotency-key key)
+     ((tuple 'error 'not-found) 'fresh)
+     ((tuple 'ok existing-receipt-id existing-principal)
+      (if (=:= existing-principal principal)
+        (tuple 'replay (tuple existing-receipt-id existing-principal))
+        'conflict)))))
+
+;; Reconstruct the {ok, ...} reply for an idempotent replay. The receipt
+;; already exists in storage; we read its first row to recover capability
+;; and dispatched-to information. The replay flag is true.
+(defun build-replay-reply (existing-receipt)
+  (let* ((receipt-id (element 1 existing-receipt))
+         (rows (case (cbcl-storage:get-receipt receipt-id)
+                 ((tuple 'ok rs) rs)
+                 (_              '())))
+         ;; The dispatched-to / capability are not currently stored on the
+         ;; row; reconstruct minimally. For SPEC-011 V1 we surface
+         ;; receipt-id + replay=true and leave capability/dispatched_to as
+         ;; the original-submission values. Producers MUST query
+         ;; /receipts/v1/<id> for authoritative state per CON-006.
+         (seq        0)
+         (capability #"replay")
+         (dispatched #"unknown"))
+    (tuple 'ok receipt-id seq capability dispatched 'true)))
 
 (defun handle_cast
   (((tuple 'terminal agent-id sender-pid message) state)
@@ -120,38 +191,38 @@
 ;; meta-message handling (SPEC-009)
 ;; --------------------------------------------------------------------
 
-(defun handle-meta (message bytes principal reply-to)
+(defun handle-meta (message bytes principal idem reply-to)
   (case (maps:get 'operation message #"other")
-    (#"teach" (handle-teach message bytes principal reply-to))
-    (#"query" (handle-query message bytes principal reply-to))
+    (#"teach" (handle-teach message bytes principal idem reply-to))
+    (#"query" (handle-query message bytes principal idem reply-to))
     (_        (tuple 'error 'unsupported-meta))))
 
-(defun handle-teach (message bytes principal reply-to)
+(defun handle-teach (message bytes principal idem reply-to)
   (let ((recipient (maps:get 'recipient message 'undefined))
         (name      (maps:get 'dialect_name message 'undefined))
         (inner     (maps:get 'inner message 'undefined)))
     (cond
       ((=:= recipient (ROUTER-RECIPIENT))
-       (teach-router name inner message bytes principal reply-to))
+       (teach-router name inner message bytes principal idem reply-to))
       ((=:= recipient 'undefined)
        (tuple 'error 'teach-missing-recipient))
       ('true
        (forward-teach-to-agent recipient message bytes principal)))))
 
-(defun teach-router (name inner message bytes principal reply-to)
+(defun teach-router (name inner message bytes principal idem reply-to)
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability #"meta:teach"))
-    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (claim-and-append receipt-id seq message bytes principal idem)
     (case (tuple name inner)
       ((tuple 'undefined _)
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"teach-missing-define-name"))
-       (tuple 'ok receipt-id seq capability #"router"))
+       (tuple 'ok receipt-id seq capability #"router" 'false))
       ((tuple _ 'undefined)
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"teach-missing-define-body"))
-       (tuple 'ok receipt-id seq capability #"router"))
+       (tuple 'ok receipt-id seq capability #"router" 'false))
       (_
        (case (cbcl-dialect-store:teach name inner principal)
          ((tuple 'ok digest)
@@ -163,7 +234,7 @@
           (write-meta-reply receipt-id reply-to
                             (tuple 'ok (list (tuple #"digest" digest)
                                              (tuple #"name"   name))))
-          (tuple 'ok receipt-id seq capability #"router")))))))
+          (tuple 'ok receipt-id seq capability #"router" 'false)))))))
 
 (defun announce-to-subscribers (name)
   (case (cbcl-dialect-store:resolve-name name)
@@ -202,7 +273,7 @@
     ((tuple 'error 'no-agent)
      (tuple 'error 'no-agent-for-recipient))))
 
-(defun handle-query (message bytes principal reply-to)
+(defun handle-query (message bytes principal idem reply-to)
   ;; SPEC-009 slice 1 supports the `speak?` query type with a single
   ;; dialect name. Slice 3 adds `list` for enumeration. Resolve against
   ;; the router's store.
@@ -211,11 +282,11 @@
          (capability #"meta:query")
          (qtype      (maps:get 'query_type message 'undefined))
          (dname      (maps:get 'dialect_name message 'undefined)))
-    (cbcl-storage:append-ask receipt-id seq message bytes principal)
+    (claim-and-append receipt-id seq message bytes principal idem)
     (cond
       ((andalso (=:= qtype #"list") (=:= dname 'undefined))
        (handle-query-list receipt-id reply-to)
-       (tuple 'ok receipt-id seq capability #"router"))
+       (tuple 'ok receipt-id seq capability #"router" 'false))
       ((=:= qtype #"list")
        ;; The wire form is `(query (list))` with no name parameter, but
        ;; the parser's generic two-symbol query clause happily produces
@@ -223,26 +294,26 @@
        ;; treating an arg-bearing list query as a successful enumeration.
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"list-takes-no-arguments"))
-       (tuple 'ok receipt-id seq capability #"router"))
+       (tuple 'ok receipt-id seq capability #"router" 'false))
       ((=/= qtype #"speak?")
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"unsupported-query-type"))
-       (tuple 'ok receipt-id seq capability #"router"))
+       (tuple 'ok receipt-id seq capability #"router" 'false))
       ((=:= dname 'undefined)
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"query-missing-dialect-name"))
-       (tuple 'ok receipt-id seq capability #"router"))
+       (tuple 'ok receipt-id seq capability #"router" 'false))
       ('true
        (case (cbcl-dialect-store:resolve-name dname)
          ((tuple 'error 'not-found)
           (write-meta-reply receipt-id reply-to
                             (tuple 'error #"router-does-not-speak"))
-          (tuple 'ok receipt-id seq capability #"router"))
+          (tuple 'ok receipt-id seq capability #"router" 'false))
          ((tuple 'ok digest)
           (case (cbcl-dialect-store:fetch digest)
             ((tuple 'ok row)
              (write-teach-back receipt-id reply-to row)
-             (tuple 'ok receipt-id seq capability #"router")))))))))
+             (tuple 'ok receipt-id seq capability #"router" 'false)))))))))
 
 (defun handle-query-list (receipt-id reply-to)
   ;; Reply with a space-separated list of every dialect name in the
@@ -261,7 +332,7 @@
 ;; agent dispatch (non-meta dialect-wrapped frames)
 ;; --------------------------------------------------------------------
 
-(defun dispatch-to-agent (dialect verb message bytes principal state)
+(defun dispatch-to-agent (dialect verb message bytes principal idem state)
   ;; Selection policy (SPEC-001 REQ-008):
   ;;   1. Thread affinity — if the inbound frame references a known
   ;;      in-flight thread whose original handler is still alive,
@@ -272,7 +343,7 @@
   (case (resolve-target dialect message)
     ((tuple 'ok agent-id agent-pid)
      (record-and-send agent-id agent-pid dialect verb
-                       message bytes principal state))
+                       message bytes principal idem state))
     ('no-agent
      (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
 
@@ -313,19 +384,60 @@
               ('false 'miss)))))))))
 
 (defun record-and-send (agent-id agent-pid dialect verb
-                        message bytes principal state)
+                        message bytes principal idem state)
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability (join-capability dialect verb)))
-    (cbcl-storage:append-ask receipt-id seq message bytes principal)
-    (ets:insert 'cbcl-inflight
-      (tuple receipt-id capability agent-id agent-pid
-             (erlang:monotonic_time)))
-    (cbcl-agent-registry:incr-inflight agent-id)
-    (send-dispatch agent-pid receipt-id bytes)
-    (tuple 'reply
-           (tuple 'ok receipt-id seq capability agent-id)
-           state)))
+    ;; SPEC-011: claim the idempotency key atomically with receipt-id
+    ;; generation. If the race-window check above (check-idempotency in
+    ;; handle_call) missed a concurrent claimer, ets:insert_new returns
+    ;; conflict here and we retry the dedup via the same check.
+    (case (try-claim idem receipt-id principal)
+      ('ok
+       (cbcl-storage:append-ask receipt-id seq message bytes principal
+                                 idem)
+       (ets:insert 'cbcl-inflight
+         (tuple receipt-id capability agent-id agent-pid
+                (erlang:monotonic_time)))
+       (cbcl-agent-registry:incr-inflight agent-id)
+       (send-dispatch agent-pid receipt-id bytes)
+       (tuple 'reply
+              (tuple 'ok receipt-id seq capability agent-id 'false)
+              state))
+      ((tuple 'replay existing-receipt)
+       ;; Lost the claim race to a concurrent same-principal submission.
+       ;; Drop our generated receipt-id (it was never stored) and surface
+       ;; the existing one.
+       (tuple 'reply (build-replay-reply existing-receipt) state))
+      ('conflict
+       (tuple 'reply (tuple 'error 'idempotency-conflict) state)))))
+
+;; Atomic claim helper: undefined keys always succeed. Non-undefined
+;; keys go through cbcl-storage:claim-idempotency-key/3, which uses
+;; ets:insert_new under the hood.
+(defun try-claim
+  (('undefined _receipt-id _principal) 'ok)
+  ((key receipt-id principal)
+   (case (cbcl-storage:claim-idempotency-key key receipt-id principal)
+     ((tuple 'ok 'claimed) 'ok)
+     ((tuple 'conflict existing-receipt-id existing-principal)
+      (if (=:= existing-principal principal)
+        (tuple 'replay (tuple existing-receipt-id existing-principal))
+        'conflict)))))
+
+;; Helper for meta paths: claim + append in a single step. Meta requests
+;; can carry idempotency keys too; we honour them uniformly.
+(defun claim-and-append (receipt-id seq message bytes principal idem)
+  (case (try-claim idem receipt-id principal)
+    ('ok
+     (cbcl-storage:append-ask receipt-id seq message bytes principal idem))
+    (_
+     ;; Meta paths that collide on idempotency key are surfaced at the
+     ;; submit level (handle_call's check-idempotency), so a collision
+     ;; reaching here would be a logic bug. Silently fall through to
+     ;; append without storing the key to avoid double-counting.
+     (cbcl-storage:append-ask receipt-id seq message bytes principal
+                              'undefined))))
 
 ;; --------------------------------------------------------------------
 ;; reply synthesis

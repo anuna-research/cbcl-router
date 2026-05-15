@@ -303,3 +303,153 @@
 (normally r-assign-disclosure-property-test  (and ready-disclosure-property-test  agent-hugo-available)     assign-to-disclosure-property-test-hugo)
 (normally r-assign-http-api-docs             (and ready-http-api-docs             agent-hugo-available)     assign-to-http-api-docs-hugo)
 (normally r-assign-adversarial-review        (and ready-adversarial-review        agent-reviewer-available) assign-to-adversarial-review-reviewer)
+
+(claims agent:hugo
+  :at "2026-05-15T21:35:02Z"
+  (given claim-v1-schema-extension)
+  (normally r-cl-state-v1-schema-extension claim-v1-schema-extension state-claimed-v1-schema-extension)
+  (normally r-cl-chain-v1-schema-extension state-claimed-v1-schema-extension claimed-schema-extension)
+)
+
+;; Propagation rules: failures in 'schema-extension' block downstream tasks
+(normally r-propagate-unique-index-sidecar-from-schema-extension-failed failed-schema-extension upstream-blocked-unique-index-sidecar)
+(normally r-propagate-unique-index-sidecar-from-schema-extension-permanently-failed permanently-failed-schema-extension upstream-blocked-unique-index-sidecar)
+(normally r-propagate-unique-index-sidecar-from-schema-extension-stale-v1 stale-v1-schema-extension upstream-blocked-unique-index-sidecar)
+(normally r-propagate-unique-index-sidecar-from-schema-extension-timeout-v1 timeout-v1-schema-extension upstream-blocked-unique-index-sidecar)
+(normally r-propagate-unique-index-sidecar-from-schema-extension-blocked upstream-blocked-schema-extension upstream-blocked-unique-index-sidecar)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-concurrency-property-test-from-unique-index-sidecar-blocked upstream-blocked-unique-index-sidecar upstream-blocked-concurrency-property-test)
+(normally r-propagate-dispatcher-lookup-from-unique-index-sidecar-blocked upstream-blocked-unique-index-sidecar upstream-blocked-dispatcher-lookup)
+(normally r-propagate-adversarial-review-from-concurrency-property-test-blocked upstream-blocked-concurrency-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-ingress-response-shape-from-dispatcher-lookup-blocked upstream-blocked-dispatcher-lookup upstream-blocked-ingress-response-shape)
+(normally r-propagate-ingress-validation-from-dispatcher-lookup-blocked upstream-blocked-dispatcher-lookup upstream-blocked-ingress-validation)
+(normally r-propagate-disclosure-property-test-from-ingress-response-shape-blocked upstream-blocked-ingress-response-shape upstream-blocked-disclosure-property-test)
+(normally r-propagate-example-tests-from-ingress-response-shape-blocked upstream-blocked-ingress-response-shape upstream-blocked-example-tests)
+(normally r-propagate-http-api-docs-from-ingress-response-shape-blocked upstream-blocked-ingress-response-shape upstream-blocked-http-api-docs)
+(normally r-propagate-example-tests-from-ingress-validation-blocked upstream-blocked-ingress-validation upstream-blocked-example-tests)
+(normally r-propagate-adversarial-review-from-disclosure-property-test-blocked upstream-blocked-disclosure-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-example-tests-blocked upstream-blocked-example-tests upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-http-api-docs-blocked upstream-blocked-http-api-docs upstream-blocked-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-05-15T21:38:14Z"
+  (given completed-schema-extension))
+
+(claims agent:hugo
+  :at "2026-05-15T21:38:14Z"
+  (given completed-unique-index-sidecar))
+
+(claims agent:hugo
+  :at "2026-05-15T21:41:14Z"
+  (given completed-dispatcher-lookup))
+
+(claims agent:hugo
+  :at "2026-05-15T21:41:14Z"
+  (given claim-v1-ingress-validation)
+  (normally r-cl-state-v1-ingress-validation claim-v1-ingress-validation state-claimed-v1-ingress-validation)
+  (normally r-cl-chain-v1-ingress-validation state-claimed-v1-ingress-validation claimed-ingress-validation)
+)
+
+;; Propagation rules: failures in 'ingress-validation' block downstream tasks
+(normally r-propagate-example-tests-from-ingress-validation-failed failed-ingress-validation upstream-blocked-example-tests)
+(normally r-propagate-example-tests-from-ingress-validation-permanently-failed permanently-failed-ingress-validation upstream-blocked-example-tests)
+(normally r-propagate-example-tests-from-ingress-validation-stale-v1 stale-v1-ingress-validation upstream-blocked-example-tests)
+(normally r-propagate-example-tests-from-ingress-validation-timeout-v1 timeout-v1-ingress-validation upstream-blocked-example-tests)
+
+(claims agent:hugo
+  :at "2026-05-15T21:43:17Z"
+  (given claim-v1-ingress-response-shape)
+  (normally r-cl-state-v1-ingress-response-shape claim-v1-ingress-response-shape state-claimed-v1-ingress-response-shape)
+  (normally r-cl-chain-v1-ingress-response-shape state-claimed-v1-ingress-response-shape claimed-ingress-response-shape)
+)
+
+;; Propagation rules: failures in 'ingress-response-shape' block downstream tasks
+(normally r-propagate-disclosure-property-test-from-ingress-response-shape-failed failed-ingress-response-shape upstream-blocked-disclosure-property-test)
+(normally r-propagate-disclosure-property-test-from-ingress-response-shape-permanently-failed permanently-failed-ingress-response-shape upstream-blocked-disclosure-property-test)
+(normally r-propagate-disclosure-property-test-from-ingress-response-shape-stale-v1 stale-v1-ingress-response-shape upstream-blocked-disclosure-property-test)
+(normally r-propagate-disclosure-property-test-from-ingress-response-shape-timeout-v1 timeout-v1-ingress-response-shape upstream-blocked-disclosure-property-test)
+(normally r-propagate-example-tests-from-ingress-response-shape-failed failed-ingress-response-shape upstream-blocked-example-tests)
+(normally r-propagate-example-tests-from-ingress-response-shape-permanently-failed permanently-failed-ingress-response-shape upstream-blocked-example-tests)
+(normally r-propagate-example-tests-from-ingress-response-shape-stale-v1 stale-v1-ingress-response-shape upstream-blocked-example-tests)
+(normally r-propagate-example-tests-from-ingress-response-shape-timeout-v1 timeout-v1-ingress-response-shape upstream-blocked-example-tests)
+(normally r-propagate-http-api-docs-from-ingress-response-shape-failed failed-ingress-response-shape upstream-blocked-http-api-docs)
+(normally r-propagate-http-api-docs-from-ingress-response-shape-permanently-failed permanently-failed-ingress-response-shape upstream-blocked-http-api-docs)
+(normally r-propagate-http-api-docs-from-ingress-response-shape-stale-v1 stale-v1-ingress-response-shape upstream-blocked-http-api-docs)
+(normally r-propagate-http-api-docs-from-ingress-response-shape-timeout-v1 timeout-v1-ingress-response-shape upstream-blocked-http-api-docs)
+
+(claims agent:hugo
+  :at "2026-05-15T21:43:17Z"
+  (given completed-ingress-validation))
+
+(claims agent:hugo
+  :at "2026-05-15T21:43:17Z"
+  (given completed-ingress-response-shape))
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given claim-v1-concurrency-property-test)
+  (normally r-cl-state-v1-concurrency-property-test claim-v1-concurrency-property-test state-claimed-v1-concurrency-property-test)
+  (normally r-cl-chain-v1-concurrency-property-test state-claimed-v1-concurrency-property-test claimed-concurrency-property-test)
+)
+
+;; Propagation rules: failures in 'concurrency-property-test' block downstream tasks
+(normally r-propagate-adversarial-review-from-concurrency-property-test-failed failed-concurrency-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-concurrency-property-test-permanently-failed permanently-failed-concurrency-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-concurrency-property-test-stale-v1 stale-v1-concurrency-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-concurrency-property-test-timeout-v1 timeout-v1-concurrency-property-test upstream-blocked-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given completed-concurrency-property-test))
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given claim-v1-disclosure-property-test)
+  (normally r-cl-state-v1-disclosure-property-test claim-v1-disclosure-property-test state-claimed-v1-disclosure-property-test)
+  (normally r-cl-chain-v1-disclosure-property-test state-claimed-v1-disclosure-property-test claimed-disclosure-property-test)
+)
+
+;; Propagation rules: failures in 'disclosure-property-test' block downstream tasks
+(normally r-propagate-adversarial-review-from-disclosure-property-test-failed failed-disclosure-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-disclosure-property-test-permanently-failed permanently-failed-disclosure-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-disclosure-property-test-stale-v1 stale-v1-disclosure-property-test upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-disclosure-property-test-timeout-v1 timeout-v1-disclosure-property-test upstream-blocked-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given completed-disclosure-property-test))
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given claim-v1-example-tests)
+  (normally r-cl-state-v1-example-tests claim-v1-example-tests state-claimed-v1-example-tests)
+  (normally r-cl-chain-v1-example-tests state-claimed-v1-example-tests claimed-example-tests)
+)
+
+;; Propagation rules: failures in 'example-tests' block downstream tasks
+(normally r-propagate-adversarial-review-from-example-tests-failed failed-example-tests upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-example-tests-permanently-failed permanently-failed-example-tests upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-example-tests-stale-v1 stale-v1-example-tests upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-example-tests-timeout-v1 timeout-v1-example-tests upstream-blocked-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given completed-example-tests))
+
+(claims agent:hugo
+  :at "2026-05-15T21:47:32Z"
+  (given claim-v1-http-api-docs)
+  (normally r-cl-state-v1-http-api-docs claim-v1-http-api-docs state-claimed-v1-http-api-docs)
+  (normally r-cl-chain-v1-http-api-docs state-claimed-v1-http-api-docs claimed-http-api-docs)
+)
+
+;; Propagation rules: failures in 'http-api-docs' block downstream tasks
+(normally r-propagate-adversarial-review-from-http-api-docs-failed failed-http-api-docs upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-http-api-docs-permanently-failed permanently-failed-http-api-docs upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-http-api-docs-stale-v1 stale-v1-http-api-docs upstream-blocked-adversarial-review)
+(normally r-propagate-adversarial-review-from-http-api-docs-timeout-v1 timeout-v1-http-api-docs upstream-blocked-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-05-15T21:48:19Z"
+  (given completed-http-api-docs))

@@ -144,8 +144,8 @@
                       ('undefined principal)
                       (id         id))))
     (case (catch (cbcl-dispatcher:submit message bytes principal
-                                          #"ws-meta" reply-to))
-      ((tuple 'ok receipt-id _seq _cap _to)
+                                          'undefined reply-to))
+      ((tuple 'ok receipt-id _seq _cap _to _replay)
        (case (collect-reply-bytes receipt-id)
          (() (tuple 'ok state))
          (frames
