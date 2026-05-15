@@ -2,8 +2,11 @@
 id: SPEC-010
 title: Pull-Based Dispatch with Lease-Based Redispatch and Idempotent Submission
 status: draft
-version: 0.1.0
+version: 0.2.0
 date: 2026-05-15
+revision-history:
+  - 0.1.0 (2026-05-15): Initial draft — explicit `(meta (ready ...))` frames as readiness signal.
+  - 0.2.0 (2026-05-15): Reversed ADR-001 to implicit credit-based readiness (`:max-concurrency` at hello + lease-count accounting). Removed `(meta (ready))` frame from protocol. WS connectivity plus per-lease heartbeats already supply the liveness signal the explicit frame was meant to provide; the explicit frame was redundant and added a "agent forgot to ready" failure mode without operational benefit. See revised ADR-001 and ADR-004 for the reasoning.
 author: Anuna Research (https://anuna.io)
 depends-on:
   - SPEC-006 (cbcl-sdk-architecture)
@@ -43,7 +46,7 @@ These two traditions agree on the shape of the answer: persistent named resource
 **In scope:**
 
 - The [[Receipt]] resource state machine: `pending` → `leased` → (`terminal` | `pending` on lease expiry / dispatcher disconnect) → optional `dead-letter`.
-- The [[Pull-Based Dispatch]] protocol: `(meta (ready :dialects ...))` frames from agents, atomic claim of one pending receipt per ready frame, optional `:ready true` piggyback on terminals as a latency optimisation.
+- The [[Pull-Based Dispatch]] protocol: agents declare `:max-concurrency k` at hello (default 1); the router maintains `current_leases_count` and dispatches whenever capacity permits and a pending receipt in a matching dialect exists. No explicit ready frame; readiness is inferred from registry state (WS connected + capacity available).
 - [[Lease]] semantics: acquisition on dispatch, extension by heartbeat or any inbound progress frame from the lease holder, expiry on deadline, release on terminal.
 - Idempotent submission: producer-supplied [[Idempotency Key]] threaded from ingress through to receipt-row creation, with globally-unique-with-owner-tracking semantics and 409 on cross-principal collision.
 - Bounded admission: per-dialect and per-(principal, dialect) pending-queue depth caps, with 429 + `Retry-After` on overflow.
@@ -72,13 +75,13 @@ These two traditions agree on the shape of the answer: persistent named resource
 
 ### Connected agent (worker performing dialect-scoped work)
 
-**Goals:** Receive work only when ready, hold one or more conversations to completion without being asked to handle additional work concurrently (default `:max-concurrency 1`), heartbeat during long-running operations to retain the lease, terminate cleanly on completion or error.
+**Goals:** Hold one or more conversations to completion without being asked to handle additional work concurrently (default `:max-concurrency 1`), heartbeat during long-running operations to retain the lease, terminate cleanly on completion or error.
 
 **Constraints:** Single WebSocket connection per session. Agent process state is in-memory; a process crash forfeits any in-progress conversation (the lease times out and the work redispatches). May reconnect with the same `agent-id` but the WS process pid differs across reconnects; old in-flight rows from the dead session must not affect the new session.
 
-**Key affordance:** `(meta (ready :dialects (X Y)))` advertises readiness for a set of dialects. Router replies with at most one ask frame, or nothing if the pending queue is empty for those dialects. Agent loops: ready → receive ask → work (with periodic `(meta (heartbeat :receipt R))` if work exceeds heartbeat cadence) → terminal → ready.
+**Key affordance:** Hello declares advertised dialects and `:max-concurrency k` (default 1). The agent is implicitly available for new dispatch whenever its `current_leases_count` is below `max_concurrency`. Terminal frames atomically restore capacity. Heartbeats (or progress tells, or any frame referencing an active receipt) extend the active lease. Agents that want to stop accepting work without disconnecting send `(meta (set-concurrency :max 0))` (future extension; not in V1 — V1 agents disconnect).
 
-**Reference embodiment:** [[hark]] is the canonical agent client — a Rust per-user daemon that holds one router WebSocket *per `hark init`-created agent handle*. From the router's perspective each handle is a distinct agent-id; the daemon multiplexes locally between handles and CLI invocations but does not aggregate handles onto a single WebSocket. Per-handle `:max-concurrency 1` therefore matches hark's current architecture: a `hark recv`-driven worker handles exactly one conversation at a time and signals ready when its CLI emits the terminal. Other agent embodiments (in-tree LFE agents, bespoke external agents) may choose different multiplexing strategies; the protocol does not require hark's specific shape.
+**Reference embodiment:** [[hark]] is the canonical agent client — a Rust per-user daemon that holds one router WebSocket *per `hark init`-created agent handle*. From the router's perspective each handle is a distinct agent-id; the daemon multiplexes locally between handles and CLI invocations but does not aggregate handles onto a single WebSocket. Per-handle `:max-concurrency 1` matches hark's architecture: a `hark recv`-driven worker handles exactly one conversation at a time, and the terminal frame the daemon forwards on `hark reply`/`error` automatically restores capacity. **The hark daemon needs no per-handle ready-state machine** — WS being connected and the lease table being authoritative is sufficient. Other agent embodiments (in-tree LFE agents, bespoke external agents) may choose different multiplexing strategies via `:max-concurrency > 1`; the protocol does not require hark's specific shape.
 
 ### Operator
 
@@ -92,31 +95,34 @@ These two traditions agree on the shape of the answer: persistent named resource
 
 ## Architectural Decisions
 
-### ADR-001: Pull-based dispatch with explicit ready frames
+### ADR-001: Implicit readiness via credit-based concurrency
 
-**Decision:** Agents signal readiness via explicit `(meta (ready :dialects ...))` frames. The router does not push work to agents that have not most-recently signalled ready. A terminal frame MAY carry `:ready true` as a piggyback signal for the next cycle.
+**Decision:** Agents declare `:max-concurrency k` at hello (default 1). The router maintains `current_leases_count` per agent in the registry. An agent is implicitly eligible for dispatch whenever `current_leases_count < max_concurrency` AND it advertises the receipt's dialect. No explicit ready frame exists in the protocol — WebSocket connectivity supplies the "agent is here" signal, and the lease table supplies the "agent has capacity" signal.
+
+**Reversed from v0.1.0.** The initial draft proposed explicit `(meta (ready :dialects ...))` frames as the readiness signal. On further analysis, WebSocket connectivity (BEAM-monitored, with Cowboy-managed ping/pong) plus per-lease heartbeats already provide the same operational guarantees the explicit frame was meant to deliver, while adding a "agent forgot to ready" failure mode and a chatty extra round-trip per dispatch cycle. The implicit model is strictly simpler with no operationally meaningful loss.
 
 **Alternatives considered:**
 
-- *Push-based dispatch over least-loaded selection (current implementation).* Rejected because the busy/idle state of a conversational agent is binary, not continuous, and "least-loaded" degenerates to first-fit under realistic load. More importantly, pushing to an agent whose [[WebSocket]] is open but whose process is wedged silently loses work; the symmetric pull model makes wedged agents observable (they stop pulling).
-- *Credit-based dispatch with `:max-concurrency` declared at hello.* Rejected for V1 but left as a backward-compatible extension. The trade-off is that credit-based makes wedged-but-WS-alive agents indistinguishable from idle agents (the credit counter says they have headroom; the process state says they don't). Explicit-ready makes the agent's claim about its own state observable as a frame, which is debuggable from a wire capture. We can add `:max-concurrency k` later as an opt-in for genuinely multiplexing agents.
-- *Long-poll pull (`(meta (pull :wait T))` blocking until work arrives).* Rejected because holding pull frames in dispatcher memory recreates the session-state problem at the pull layer instead of the ask layer.
+- *Push-based dispatch over least-loaded selection (current implementation).* Rejected because `inflight-count` is unbounded — there is no enforced max, so "least-loaded" routes new work to an already-saturated agent and the lease table doesn't help anyone. Bounding it (which is what `max_concurrency` does) is the fix.
+- *Explicit `(meta (ready ...))` frames (v0.1.0 design).* Rejected on the reversal described above. The "wedged-but-WS-alive" failure mode the explicit signal claimed to detect is in fact handled identically under both models: dispatch happens, agent fails to acknowledge, lease times out, redispatch — one wasted lease cycle either way.
+- *Long-poll pull (`(meta (pull :wait T))` blocking until work arrives).* Rejected because holding pull frames in dispatcher memory recreates the session-state problem at the pull layer.
 
-**Why this is the right shape:**
+**Why implicit credit-based is the right shape:**
 
-- The constraint "agent unavailable during active conversation" is exactly the transition the protocol needs to communicate; encoding it as an explicit frame matches the semantics. Credit accounting hides the transition behind a number.
-- Strictly more conservative than credit-based: a `:max-concurrency`-capable agent can be emulated by an explicit-ready agent that re-sends ready after every terminal. The reverse is not true.
-- Aligned with [[Statelessness]]: the ready frame is self-describing; the router does not retain memory of past ready frames beyond writing the corresponding attribute on the [[Agent Registry]] row.
-- Aligned with [[gen_stage]] / [[Programming Erlang Second Edition]] demand-driven concurrency: consumers (agents) ask for events from producers (the router as queue over [[Mnesia]]).
+- **Liveness signals already exist.** WS-level ping/pong (handled automatically by [[Cowboy]]) detects dead connections; BEAM `monitor` fires `DOWN` on WS-process death; heartbeats during active leases (REQ-006) detect wedged conversations. None of these required the explicit ready frame.
+- **Capacity is resource state of the agent.** `current_leases_count` and `max_concurrency` are fields on the agent registry row — exactly the same architectural shape as the abandoned `ready` attribute, and equally [[Statelessness|REST-aligned]]. Equally observable to operators, equally federation-mirrorable, equally crash-recoverable.
+- **The dispatch trigger is event-driven, not poll-driven.** New work arrives → check eligible agents → dispatch if found. A lease ends → check pending queue → dispatch if matching. Both paths are explicit transitions, neither requires a "ready" signal as a third trigger.
+- **Multiplexing agents are first-class.** Agents capable of holding multiple parallel conversations declare `:max-concurrency 4` at hello; the router routes accordingly. The default of 1 matches conversational workers like [[hark]].
+- **Atomic capacity accounting.** Dispatch transactionally increments `current_leases_count`; terminal/expiry/disconnect-redispatch decrements it. No race conditions; no "ready frame arrived but already dispatched" edge cases.
 
-**Trade-off accepted:** One additional round-trip of latency between terminal and next-ask for an actively-cycling agent, mitigated by the `:ready true` piggyback affordance on terminals.
+**Trade-off accepted:** A wedged-but-WS-alive agent between conversations is detected one lease cycle (60s) later than it would be under explicit-ready (where the absence of a ready frame would never trigger detection at all — moot, since explicit-ready had no built-in mechanism for this case either; both models rely on WS ping/pong + lease expiry).
 
 **Trace:**
 - [[#REQ-001]]
 - [[#REQ-002]]
 - [[#CON-002]]
 - [[Statelessness]]
-- [[Pull-Based Dispatch]]
+- [[Programming Erlang Second Edition]]
 
 ### ADR-002: Receipt log IS the queue
 
@@ -166,24 +172,29 @@ These two traditions agree on the shape of the answer: persistent named resource
 - [[#REQ-008]]
 - [[#CON-005]]
 
-### ADR-004: Agent readiness as an attribute of the agent registry row
+### ADR-004: Agent capacity as resource state of the agent registry row
 
-**Decision:** The [[Agent Registry]] row gains a `ready` boolean (or `ready_at` timestamp for freshness). `(meta (ready))` sets it; successful dispatch clears it; agent disconnect drops the row entirely.
+**Decision:** The [[Agent Registry]] row carries two new fields: `max_concurrency` (set at hello, default 1) and `current_leases_count` (initialised to 0, incremented atomically on `pending → leased`, decremented atomically on `leased → terminal | pending-redispatch | dead-letter`). An agent is eligible for dispatch in dialect D iff `current_leases_count < max_concurrency AND D ∈ agent.dialects`.
+
+**Reversed from v0.1.0.** The initial draft had a boolean `ready` field set by `(meta (ready ...))` frames and cleared by dispatch. The capacity-based variant is strictly more expressive (boolean `ready` is the k=1 special case) and removes the protocol's dependence on explicit ready signalling.
 
 **Alternatives considered:**
 
-- *Per-dialect waiting list of ready agents in dispatcher memory.* The natural OTP / queueing implementation, but it is session state by Fielding's definition (dispatcher remembers something about the agent's recent action between unrelated requests). Rejected for the same reasons ADR-002 rejects a separate queue.
-- *Server forgets — agent must re-send ready after every empty response.* Strictly stateless, but creates a polling storm proportional to idle agent count × poll frequency and adds full poll-interval latency to dispatch when the queue is empty at ready time.
+- *Boolean `ready` attribute set by explicit frames (v0.1.0 design).* Reversed. See ADR-001.
+- *Per-dialect waiting list of agents-with-capacity in dispatcher memory.* Rejected as session state. The capacity counter on the registry row is resource state of a named resource, equivalent to dialect membership.
+- *Lease table as authoritative; derive `current_leases_count` per dispatch.* The denormalised counter is faster and atomically maintainable within the same transaction as the lease transition. The lease table remains authoritative; the counter is a maintained index.
 
 **Why this is the right shape:**
 
-- The agent is already a resource in the registry. Adding `ready` is identical in shape to the existing `dialects` field — incremental, observable, federation-mirrorable.
-- Symmetric scanning: a producer ask arrives → scan agents for `ready=true AND dialect_match`. An agent ready arrives → scan receipts for `pending AND dialect_match`. Same operation pattern in both directions; same indexes.
-- Restart-recoverable: on dispatcher restart, all agents re-hello and re-send ready when next idle. The state converges in one heartbeat interval without any stored memory of pre-restart ready state.
+- Symmetric to existing registry fields (`dialects` is a list resource attribute; `current_leases_count` and `max_concurrency` are scalar resource attributes). One row, one trip to ETS/Mnesia, one transaction.
+- Restart-recoverable: on dispatcher restart, agents re-hello with their declared `max_concurrency`; `current_leases_count` is reconstructed by counting matching rows in the lease table. Converges within one tick without any stored "ready" memory.
+- Allows multiplexing agents (k>1) to be first-class — they declare their concurrency at hello and the router treats them honestly.
+- Pause-without-disconnecting becomes a future extension via `(meta (set-concurrency :max 0))` rather than "stop sending ready frames."
 
-**Trade-off accepted:** The agent's `ready` flag is technically more state than a stateless server would hold. Justified because the alternative (option A above) is materially worse for latency and load, and because the flag is resource state of a named resource, not session state of a connection.
+**Trade-off accepted:** A denormalised counter requires atomic maintenance with every lease transition. Mitigated by the fact that every lease transition is already a Mnesia transaction; adding a counter update to that transaction has zero correctness cost and negligible performance cost.
 
 **Trace:**
+- [[#REQ-002]]
 - [[#REQ-011]]
 - [[#CON-005]]
 
@@ -336,13 +347,22 @@ These two traditions agree on the shape of the answer: persistent named resource
 
 ## Requirements
 
-### REQ-001: Pull-based dispatch protocol
+### REQ-001: Dispatch trigger and eligibility
 
-The router SHALL dispatch a queued ask to an agent ONLY in response to an inbound `(meta (ready :dialects ...))` frame from that agent, OR in response to a producer ask submission when at least one agent has previously declared readiness for a matching dialect and has not had that readiness consumed.
+The router SHALL dispatch a queued ask to an agent if and only if ALL of the following hold:
 
-The router SHALL NOT send dispatched-ask frames to agents that have not most-recently declared readiness for the relevant dialect.
+1. The receipt is in `state=pending`.
+2. The agent is registered AND advertises the receipt's dialect.
+3. The agent's `current_leases_count` is strictly less than its declared `max_concurrency` (REQ-002).
 
-A `(reply ... :ready true)` terminal frame SHALL be treated as equivalent to receiving a terminal followed immediately by a `(meta (ready :dialects D))` where D is the agent's currently-advertised dialect set.
+Dispatch attempts SHALL be triggered by either of two events:
+
+- A new submission entering `state=pending`. The router SHALL scan eligible agents and dispatch to the first match (selection order per REQ-014, with thread-affinity precedence per REQ-015).
+- An existing lease ending (terminal frame, expiry sweep, or disconnect-triggered redispatch). The router SHALL scan pending receipts in any of the freshly-available agent's dialects and dispatch the oldest match.
+
+The router SHALL NOT push work to an agent whose `current_leases_count` equals its `max_concurrency`.
+
+The protocol SHALL NOT include an explicit ready frame. Agent availability is inferred from registry state (WS connected + capacity available); see ADR-001 for the design reasoning.
 
 **Trace:**
 - [[#TEST-001]]
@@ -350,13 +370,16 @@ A `(reply ... :ready true)` terminal frame SHALL be treated as equivalent to rec
 - [[#CON-003]]
 - [[#ADR-001]]
 
-### REQ-002: Ready signal as agent resource state
+### REQ-002: Agent concurrency as resource state
 
-The router SHALL maintain a `ready` attribute on each registered agent's row in the [[Agent Registry]]. The attribute SHALL be set to `true` upon receipt of `(meta (ready ...))` from that agent and SHALL be set to `false` atomically with successful dispatch of a queued ask to that agent.
+The [[Agent Registry]] row SHALL carry two scalar fields beyond those required by SPEC-009:
 
-The router SHALL NOT maintain any per-agent waiting-list or readiness state outside the agent registry row.
+- `max_concurrency` — positive integer declared at hello via the optional `:max-concurrency k` parameter. Defaults to 1 if omitted. The value MUST satisfy `1 ≤ max_concurrency ≤ 32` for V1; values outside this range are rejected at hello time.
+- `current_leases_count` — non-negative integer, initialised to 0 on first registration. Atomically incremented on every `pending → leased` transition involving this agent and atomically decremented on every transition out of `leased` for receipts whose `lease_holder.agent_id` equals this agent.
 
-When a producer ask arrives for dialect D and at least one agent in the registry has both `ready=true` and `D ∈ dialects`, the router SHALL atomically (a) mark the agent `ready=false`, (b) transition the receipt to `state=leased` with the agent as `lease_holder`, and (c) send the dispatch frame to the agent. All three operations SHALL succeed or none SHALL.
+On agent reconnect (same `agent-id`, different WS pid), the row's `current_leases_count` SHALL be reset to 0; outstanding leases from the dead WS pid are recovered via the fast-path redispatch of REQ-007 and tracked under the new session from that point.
+
+The router SHALL NOT maintain any per-agent readiness, capacity, or queue state outside the agent registry row and the lease-table view derivable from receipt rows.
 
 **Trace:**
 - [[#TEST-002]]
@@ -439,7 +462,7 @@ When the [[BEAM Monitor]] watching an agent's WebSocket process emits `{'DOWN', 
 
 1. Scan the receipt log for rows where `state=leased AND lease_holder.pid = Pid`.
 2. For each such row:
-   - If `redispatch_count < max_redispatch` (NFR-005): atomically transition `leased → pending`, clear the lease, increment `redispatch_count`. Receipt re-enters the queue and is eligible for the next matching ready frame.
+   - If `redispatch_count < max_redispatch` (NFR-005): atomically transition `leased → pending`, clear the lease, increment `redispatch_count`, decrement the affected agent's `current_leases_count`. Receipt re-enters the queue and is eligible for the next dispatch event matching an agent with capacity.
    - Otherwise: atomically transition `leased → dead-letter`. Record `dead_letter_reason = "max-redispatch-exceeded"`.
 3. Drop the agent's registry row (per existing registry behaviour).
 
@@ -507,17 +530,17 @@ The 429 response title SHALL be distinct from "no-eligible-handler" (the existin
 - [[#NFR-007]]
 - [[#NFR-008]]
 
-### REQ-011: No router-side session state for readiness or pending matching
+### REQ-011: No router-side session state for capacity or pending matching
 
-The router process state (the dispatcher's `gen_server` state, the registry's gen_server state, the sweeper's process state) SHALL NOT contain any per-receipt or per-agent-readiness data that could not be reconstructed from the [[Mnesia]] receipt log and agent registry table.
+The router process state (the dispatcher's `gen_server` state, the registry's gen_server state, the sweeper's process state) SHALL NOT contain any per-receipt or per-agent-capacity data that could not be reconstructed from the [[Mnesia]] receipt log and agent registry table.
 
 Specifically, the dispatcher SHALL NOT maintain:
 
-- A waiting-list of agent processes that have signalled ready but for whom no work was available
+- A waiting-list of agent processes with available capacity awaiting work
 - A list of pending dispatches keyed by receipt-id
-- A copy of `lease_holder` or `lease_expires_at` data outside the receipt row
+- A copy of `lease_holder`, `lease_expires_at`, or `current_leases_count` data outside its authoritative row
 
-This is enforced by the architectural property that a process crash (dispatcher, registry, or sweeper) followed by supervisor restart SHALL result in an operationally identical system within one sweeper-tick window — no agent must re-hello, no producer must re-submit, no in-flight conversation must restart.
+This is enforced by the architectural property that a process crash (dispatcher, registry, or sweeper) followed by supervisor restart SHALL result in an operationally identical system within one sweeper-tick window — no agent must re-hello, no producer must re-submit, no in-flight conversation must restart. (Agents whose WS process *does* die during the crash window will re-hello on their own reconnect; the requirement is that the router does not force them to.)
 
 **Trace:**
 - [[#TEST-015]]
@@ -554,11 +577,13 @@ The router SHALL enforce `lease_duration_seconds ≤ lease_duration_max` (NFR-00
 - [[#NFR-001]]
 - [[#NFR-001a]]
 
-### REQ-014: Agent multi-dialect readiness
+### REQ-014: Multi-dialect agent eligibility and selection
 
-An agent that advertises multiple dialects MAY send `(meta (ready :dialects (X Y Z)))` to signal readiness for any of those dialects. The router SHALL match the agent against pending receipts in ANY of the listed dialects, dispatching the oldest matching receipt regardless of dialect.
+An agent advertising multiple dialects (X, Y, Z) at hello is eligible to be dispatched any pending receipt in any of those dialects, provided `current_leases_count < max_concurrency`.
 
-If the agent omits `:dialects` from the ready frame, the router SHALL interpret this as "ready for all dialects this agent advertised at hello time."
+When a lease transition frees an agent's capacity, the router SHALL scan pending receipts in *all* the agent's advertised dialects, and dispatch the oldest matching receipt regardless of which dialect. This prevents starvation of low-traffic dialects whose only eligible agents are also serving high-traffic dialects.
+
+`max_concurrency` is a single value per agent, not per (agent, dialect). An agent with `max_concurrency=2` can hold one lease in X and one in Y simultaneously, but cannot hold three across all advertised dialects. Per-dialect concurrency limits are an explicit non-feature in V1 (see [[#OQ-008]]).
 
 **Trace:**
 - [[#TEST-018]]
@@ -572,7 +597,7 @@ When a producer ask carries a `:thread R` parameter referring to an existing rec
 
 **Affinity is applied iff ALL of the following hold:**
 
-1. The affinity target is currently registered with `ready=true`.
+1. The affinity target is currently registered AND has available capacity (`current_leases_count < max_concurrency`).
 2. The affinity target advertises the dialect of the new inbound frame (NOT necessarily the dialect of R — see scope constraint 2 below).
 3. The pending queue contains a receipt for that dialect (i.e., normal selection would have picked something).
 
@@ -717,33 +742,40 @@ This is enforced by implementing every transition as a single Mnesia transaction
 
 **Verified by:** [[#TEST-003]], [[#TEST-004]], [[#TEST-013]], [[#TEST-014]], [[#TEST-016]]
 
-### CON-002: Ready frame
+### CON-002: Hello frame (with concurrency declaration)
 
-**Inbound CBCL frame:** `(meta (ready :dialects (D1 D2 ...))) `
+**Inbound CBCL frame:** `(tell @router "hello" :agent-id "..." :dialects (D1 D2 ...) [:max-concurrency K])`
 
 **Pre-conditions:**
 
-- The sending agent SHALL have completed `hello` and be registered in the [[Agent Registry]].
-- `:dialects` SHALL be a list of zero or more dialect names. An empty list (or omitted) is interpreted as "all dialects the agent advertised at hello" (REQ-014).
+- The sending agent SHALL be authenticated (existing auth-shell behaviour).
+- `:agent-id` SHALL be a non-empty CBCL string of length ≤ 255 bytes.
+- `:dialects` SHALL be a list of one or more dialect names. (An empty dialect list registers an agent that can perform no work; such a registration is rejected as nonsensical.)
+- `:max-concurrency` is OPTIONAL. When present, MUST be an integer K satisfying `1 ≤ K ≤ 32`. When absent, defaults to 1.
 
-**Post-conditions (no pending match):**
+**Post-conditions (new agent-id):**
 
-- The agent's `ready` attribute is set to `true` in the registry.
-- No dispatch frame is sent.
+- A new agent registry row is created with the declared dialects, `max_concurrency = K (or 1)`, `current_leases_count = 0`, and a BEAM monitor on the WS pid.
+- The agent is immediately eligible for dispatch in its advertised dialects.
 
-**Post-conditions (pending match):**
+**Post-conditions (existing agent-id, same WS pid — re-hello on the same session):**
 
-- One pending receipt for one of the agent's declared dialects has transitioned `pending → leased` atomically with `ready=false` being written back to the agent.
-- The router has sent the corresponding ask frame to the agent's WS pid.
-- `lease_holder = {agent-id, ws-pid}`, `lease_expires_at = now + lease_duration_default` (or dialect override).
+- The row's `dialects` and `max_concurrency` are updated; `current_leases_count` and the monitor reference are preserved.
+- The agent's leases in flight at the time of re-hello are unaffected.
+
+**Post-conditions (existing agent-id, different WS pid — reconnect):**
+
+- The old monitor is demonitored and a new one installed on the new WS pid.
+- `current_leases_count` resets to 0.
+- Outstanding leases bound to the old WS pid recover via fast-path redispatch (REQ-007) — they transition `leased → pending` and are eligible for redispatch to any agent (including the reconnecting one).
 
 **Implements:** [[#REQ-001]], [[#REQ-002]], [[#REQ-014]]
 
-**Verified by:** [[#TEST-001]], [[#TEST-002]], [[#TEST-018]]
+**Verified by:** [[#TEST-001]], [[#TEST-002]], [[#TEST-018]], [[#TEST-022]]
 
-### CON-003: Terminal frame with optional ready piggyback
+### CON-003: Terminal frame
 
-**Inbound CBCL frame:** `(reply @<asker> "<status>" :thread "<receipt-id>" [:ready true])`  or  `(error @<asker> "<reason>" :thread "<receipt-id>" [:ready true])`
+**Inbound CBCL frame:** `(reply @<asker> "<status>" :thread "<receipt-id>" ...)`  or  `(error @<asker> "<reason>" :thread "<receipt-id>" ...)`
 
 **Pre-conditions:**
 
@@ -753,9 +785,9 @@ This is enforced by implementing every transition as a single Mnesia transaction
 
 - Receipt transitions `leased → terminal`.
 - `lease_holder` and `lease_expires_at` cleared.
-- If `:ready true` is present: agent's `ready` attribute set to `true` atomically with the terminal transition. May immediately trigger a new dispatch if pending work matches.
+- Agent's `current_leases_count` atomically decremented (REQ-002). Capacity is restored automatically; if pending work in any of the agent's dialects exists, the router SHALL attempt immediate dispatch as part of the same transaction.
 
-**Implements:** [[#REQ-001]] (piggyback), [[#REQ-005]] (terminal transition), [[#REQ-005a]] (stale-sender guard)
+**Implements:** [[#REQ-005]] (terminal transition), [[#REQ-005a]] (stale-sender guard)
 
 **Verified by:** [[#TEST-001]], [[#TEST-005]], [[#TEST-006]]
 
@@ -825,6 +857,23 @@ This is enforced by implementing every transition as a single Mnesia transaction
 
 **Verified by:** [[#TEST-005]], [[#TEST-019]]
 
+### CON-005a: Agent registry row (schema extension)
+
+The existing `cbcl-agent-registry` ETS table gains two scalar fields:
+
+| Field | Type | Notes |
+|-------|------|-------|
+| `max_concurrency` | positive integer | Declared at hello, default 1, range [1, 32] |
+| `current_leases_count` | non-negative integer | Initialised to 0; maintained atomically with every receipt-row lease transition |
+
+All existing fields (`agent_id`, `pid`, `principal`, `monitor_ref`, `dialects`) are retained. The `inflight-count` field in the v0.1 implementation is renamed to `current_leases_count` with bounded semantics (`< max_concurrency`); the previous unbounded counter is replaced.
+
+The table remains `public` (per existing comments in `cbcl-agent-registry.lfe`) so concurrent atomic increments/decrements from the dispatcher process can use `ets:update_counter` for the hot path. Lease transitions perform the counter update within the same Mnesia transaction that mutates the receipt row, ensuring the counter never drifts from the lease table's authoritative count.
+
+**Implements:** [[#REQ-002]], [[#REQ-011]]
+
+**Verified by:** [[#TEST-002]], [[#TEST-019]]
+
 ### CON-006: Receipt status endpoint
 
 **Endpoint:** `GET /receipts/v1/:id`
@@ -843,23 +892,27 @@ This is enforced by implementing every transition as a single Mnesia transaction
 
 Each REQ has at least one positive test, plus negative-input and negative-output tests where applicable, per [[PROTO-001]] Requirement-Targeted Test Decomposition.
 
-### TEST-001: Pull-based dispatch happy path
+### TEST-001: Implicit-readiness dispatch happy path
 
 **Validates:** [[#REQ-001]]
 
-**Positive:** Agent A advertises dialect D and sends `(meta (ready :dialects (D)))`. Producer P submits a frame in dialect D. Router transitions the receipt `pending → leased`, sets A's `ready=false`, sends the ask to A's WS pid. Verified by inspecting receipt state via CON-006 and asserting A received exactly one ask frame.
+**Positive (new-submission trigger):** Agent A connects, sends hello advertising dialect D with `:max-concurrency 1`. Producer P submits in D. Router atomically transitions the receipt `pending → leased`, increments `A.current_leases_count` to 1, sends the ask to A's WS pid. Verified by inspecting receipt state via CON-006 and asserting A received exactly one ask frame.
 
-**Negative-input:** Producer P submits in dialect D *before* any agent sends ready. Router persists the receipt in `state=pending`; no dispatch occurs; agent registry unchanged. Then agent A sends ready; dispatch then occurs. Order-independence verified.
+**Positive (terminal-trigger):** A holds a lease on R1. Producer submits R2 in D. R2 stays `pending` because A is at capacity. A terminates R1; in the same transaction, `A.current_leases_count` drops to 0, R2 transitions to `leased` for A, A receives R2. Verified by checking R2 state and frame delivery order.
 
-**Negative-output:** Agent A sends ready, then router attempts to push a frame for dialect D' (not in A's advertised set). The push is rejected at the dispatcher (no agent matches); receipt remains `pending`; A's `ready` flag remains `true`.
+**Negative-input:** Producer submits in D with no agent registered for D. Receipt persists in `state=pending`; agent registry unchanged. When an agent eventually connects with D in its dialects, the lease-end-trigger path catches the pending row on the next eligible event (or on the initial registry scan after registration, if implemented).
 
-### TEST-002: Atomic dispatch transition
+**Negative-output:** Verify no scenario dispatches to an agent whose `current_leases_count >= max_concurrency`.
+
+### TEST-002: Atomic capacity accounting under concurrent dispatch
 
 **Validates:** [[#REQ-002]], [[#NFR-010]]
 
-**Positive:** Concurrent ready frames from agents A and B both advertising dialect D, with one pending receipt in D. Exactly one of {A, B} receives the dispatch; exactly one ends with `ready=false`; the other's `ready` remains `true`; the receipt is `state=leased` with exactly one of {A, B} as `lease_holder`. Property-based: under N concurrent ready frames and M pending receipts, MIN(N, M) dispatches occur, each to a distinct (agent, receipt) pair.
+**Positive:** Two agents A and B both advertise D with `max_concurrency=1`. N producers concurrently submit N receipts. Property-based: the number of leased receipts equals MIN(N, 2) at any observation point; `A.current_leases_count + B.current_leases_count` equals the number of currently-leased receipts assigned to A or B; no double-dispatch occurs.
 
-**Negative-output:** Verify no scenario produces two dispatches of the same receipt.
+**Positive (multiplexing agent):** Agent A advertises D with `max_concurrency=3`. Five concurrent producer submissions arrive. Three transition to `leased` (held by A), two stay `pending`. `A.current_leases_count` reaches exactly 3.
+
+**Negative-output:** Verify no transaction leaves `current_leases_count` greater than `max_concurrency` or less than the actual count of leased receipts.
 
 ### TEST-003: Idempotent retry returns same receipt
 
@@ -935,7 +988,7 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 
 **Validates:** [[#REQ-009]]
 
-**Positive:** Drive a receipt to `state=dead-letter` via repeated redispatches. Subsequent agent ready frames do NOT pick it up. Subsequent ingress submissions with the same idempotency-key from the same principal return the existing receipt with `state=dead-letter` in the body. `GET /receipts/v1/<id>` returns the dead-letter shape from CON-006.
+**Positive:** Drive a receipt to `state=dead-letter` via repeated redispatches. Subsequent agent capacity-restoration events (terminal frames on other receipts) do NOT pick up the dead-letter receipt. Subsequent ingress submissions with the same idempotency-key from the same principal return the existing receipt with `state=dead-letter` in the body. `GET /receipts/v1/<id>` returns the dead-letter shape from CON-006.
 
 **Negative-output:** Verify no automatic mechanism transitions `dead-letter → pending`. (Manual operator retry is out of scope for V1 per Scope.)
 
@@ -975,11 +1028,25 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 
 **Negative-input:** Teach a dialect declaring `lease_duration_seconds: 600` (above NFR-001a cap of 300). Teach is rejected with an explicit error; no dialect row written.
 
-### TEST-018: Multi-dialect readiness
+### TEST-018: Multi-dialect agent serves oldest-pending across advertised dialects
 
 **Validates:** [[#REQ-014]]
 
-**Positive:** Agent advertises dialects (X, Y, Z) at hello. Agent sends `(meta (ready :dialects (X Y)))`. Pending receipts for X, Y, and Z exist. Router dispatches one receipt in X or Y (oldest matching), not Z.
+**Positive:** Agent advertises dialects (X, Y, Z) at hello with `:max-concurrency 1`. Pending receipts exist: R1 (in X, created at t=1), R2 (in Y, created at t=2), R3 (in Z, created at t=3). Agent terminates an unrelated lease, freeing capacity. Router dispatches R1 (oldest matching, regardless of dialect distribution). Verified by checking R1's state and ignoring R2/R3.
+
+**Negative-output:** Verify the router does NOT prefer a particular dialect under the same-age tie — first-fit on dialect-order is acceptable and stable, but must not depend on hidden state.
+
+### TEST-022: Hello frame with concurrency declaration
+
+**Validates:** [[#REQ-002]], [[#CON-002]]
+
+**Positive:** Agent sends hello with `:max-concurrency 4`. Registry row created with `max_concurrency=4, current_leases_count=0`. Four concurrent producer submissions in agent's dialect all dispatch to this agent; a fifth pending receipt stays in queue.
+
+**Positive (default):** Agent omits `:max-concurrency`. Registry stores `max_concurrency=1`. Behaves identically to single-concurrency case.
+
+**Negative-input:** Hello with `:max-concurrency 0` rejected at hello time (out-of-range, REQ-002 requires K ≥ 1). Hello with `:max-concurrency 33` rejected (above the V1 cap of 32). Hello with non-integer `:max-concurrency` rejected.
+
+**Negative-output:** Verify no scenario produces a registry row with `max_concurrency` outside [1, 32].
 
 ### TEST-019: No intermediate states observable
 
@@ -1129,6 +1196,24 @@ The design is federation-ready by construction but unspecified. A downstream rou
 
 **Decision deferred to:** A future federation specification.
 
+### OQ-008: Per-dialect concurrency limits
+
+REQ-014 specifies that `max_concurrency` is a single value per agent, not per (agent, dialect) tuple. An agent declaring `max_concurrency=2` and advertising dialects X (heavyweight inference, 5-minute conversations) and Y (lightweight notifications, sub-second) can be saturated by two concurrent Y conversations and starve X traffic, OR can hold two slow X conversations and slow Y to a crawl.
+
+A future extension could allow `:max-concurrency-by-dialect` declarations at hello (e.g., `:max-concurrency-by-dialect ((X . 1) (Y . 10))`). V1 omits this for protocol simplicity; agents needing per-dialect bounds can register multiple agent-ids, each serving a single dialect.
+
+**Decision deferred to:** A follow-up specification, if real workloads demonstrate the need.
+
+### OQ-009: Dynamic concurrency adjustment
+
+A V1.x extension would add `(meta (set-concurrency :max k))` from a connected agent to dynamically adjust its `max_concurrency`. Useful for:
+- Graceful drain: agent sets max-concurrency=0, stops receiving new work, completes outstanding leases, then disconnects cleanly.
+- Capacity scaling: agent adjusts based on its own resource pressure signals (CPU, memory, downstream rate limits).
+
+Setting `max_concurrency` below `current_leases_count` is a no-op for outstanding leases (they're allowed to complete); only new dispatch is blocked. Setting back above unblocks dispatch on the next eligible event.
+
+**Decision deferred to:** Post-V1 follow-up specification.
+
 ### OQ-006: Cross-principal threading authorization
 
 REQ-015 routes follow-up frames with `:thread R` to R's last lease holder regardless of who submitted the follow-up. If producer P1 submits R, and producer P2 then submits a follow-up carrying `:thread R`, the new frame routes to R's handler. The current implementation (`cbcl-dispatcher.lfe:279-313`) has the same property — this spec preserves rather than changes behaviour.
@@ -1147,18 +1232,20 @@ This specification is breaking with respect to the current dispatcher behaviour 
 
 1. **Prerequisite: SPEC-041 Mnesia backend.** Receipt log must move from ETS-only to a Mnesia backend implementing the SPEC-041 interface. This is independent work and is the only hard blocker for this specification.
 
-2. **Add ready-frame handling to `cbcl-agent-ws`.** The handler currently routes meta-messages to the dispatcher; add a fast-path that handles `(meta (ready ...))` by updating the agent registry directly. Non-breaking for agents that don't send ready frames (they continue to receive pushed dispatches under the old code path).
+2. **Extend hello handling in `cbcl-agent-ws`.** Parse the optional `:max-concurrency` parameter; write it to the agent registry row. Add the `current_leases_count` field to the registry, initialised to 0. Non-breaking for older agents (they hello without `:max-concurrency` and inherit the default of 1).
 
 3. **Add lease fields to receipt rows.** SPEC-041 schema gains `lease_holder`, `lease_expires_at`, `redispatch_count`, `dead_letter_reason`. Default values let existing rows remain valid.
 
 4. **Implement the sweeper.** Supervised under `cbcl-router-sup`. Initially no-op until lease writes begin.
 
-5. **Switch dispatcher to pull-based.** The current `submit/4` becomes "persist in `state=pending`, then attempt immediate dispatch if a ready agent matches." Push-on-arrival becomes the optimisation rather than the only path.
+5. **Switch dispatcher to capacity-based selection.** Replace least-loaded `tab2list` scan (`cbcl-dispatcher.lfe:292-295`) with eligibility check `current_leases_count < max_concurrency`. The current `submit/4` becomes "persist in `state=pending`, then attempt immediate dispatch if an eligible agent exists." Lease-end transitions (terminal, expiry, disconnect) trigger the second dispatch path: scan pending receipts in any of the freshly-available agent's dialects.
 
 6. **Wire idempotency-key through.** Ingress reads it (already does); dispatcher uses it for the dedup lookup.
 
-7. **Preserve thread-affinity under the new model.** Port the current thread-affinity routing (`cbcl-dispatcher.lfe:279-313`) to query `last_lease_holder_agent_id` from Mnesia rather than `cbcl-inflight` ETS, including the dialect-scope guard tested in `cbcl-dialect-distribution-tests.lfe:299-321`. This is the smallest distinct unit of work and can ship alongside step 5.
+7. **Preserve thread-affinity under the new model.** Port the current thread-affinity routing (`cbcl-dispatcher.lfe:279-313`) to query `last_lease_holder_agent_id` from Mnesia rather than `cbcl-inflight` ETS, including the dialect-scope guard tested in `cbcl-dialect-distribution-tests.lfe:299-321`. Add the capacity check (affinity target must satisfy `current_leases_count < max_concurrency`).
 
-8. **Deprecate the old push-based path.** Once all producer SDKs and agent SDKs support the pull-based protocol, the push-only code can be removed. A grace period is needed because agent SDKs in the field must be updated. Coordinate with [[hark]] release cadence — hark is the canonical agent client and its update completes the producer-side rollout.
+8. **Update hark daemon and other agent SDKs.** Agent SDKs must learn to send `:max-concurrency K` at hello (or default to 1 by omission). No other protocol changes for agents — terminal frames work unchanged; the daemon does NOT need a ready-loop state machine. Coordinate with [[hark]] release cadence as the canonical agent client.
+
+**No deprecation phase needed for explicit-ready.** Because v0.2.0 removed the explicit ready frame from the protocol entirely, there is no transitional state where agents need to know which model the router uses. Older agent clients sending hello without `:max-concurrency` are accommodated by the default-to-1 rule.
 
 Each step is independently shippable and testable. Steps 1-4 introduce no behaviour change to producers or existing agents. Step 5 is the protocol change. Step 6 wires the missing idempotency. Step 7 is cleanup.
