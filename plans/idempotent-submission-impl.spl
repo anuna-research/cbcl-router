@@ -1,0 +1,305 @@
+;; ============================================================================
+;; Plan: SPEC-011 Idempotent Submission — implementation coordination
+;; ----------------------------------------------------------------------------
+;; Tracks the work of wiring producer-side idempotency through the cbcl-router
+;; ingress endpoint, as specified in:
+;;   cbcl-router/specs/SPEC-011-idempotent-submission.md
+;;
+;; Single-slice plan. The work is small (~2-3 days) and contained to three
+;; modules: cbcl-storage, cbcl-dispatcher, cbcl-ingress-handler, plus tests
+;; and docs. No new dependencies; no Mnesia prerequisite; forward-compatible
+;; with SPEC-041.
+;; ============================================================================
+
+(meta plan
+  (id "IMPL-011")
+  (title "SPEC-011 Idempotent Submission Implementation")
+  (version "0.1.0")
+  (status "active")
+  (created "2026-05-16")
+  (author "agent:hugo")
+  (description
+    "Wire the Idempotency-Key HTTP header (currently read and discarded at "
+    "cbcl-ingress-handler.lfe:39) into a working dedup path. Adds two fields "
+    "to receipt rows (idempotency_key, originating_principal), an ETS unique-"
+    "index sidecar, lookup-before-insert in the dispatcher, header validation "
+    "at ingress, and a revised 202 response shape with idempotent_replay flag, "
+    "Location header, and Cache-Control hint. Same-principal retries collapse "
+    "to the existing receipt; cross-principal collisions return 409 with no "
+    "information leak."))
+
+;; ----------------------------------------------------------------------------
+;; Agents
+;; ----------------------------------------------------------------------------
+(given agent-hugo-available)
+(given agent-reviewer-available)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — implementation
+;; ----------------------------------------------------------------------------
+(given task-schema-extension)
+(given task-unique-index-sidecar)
+(given task-dispatcher-lookup)
+(given task-ingress-validation)
+(given task-ingress-response-shape)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — verification
+;; ----------------------------------------------------------------------------
+(given task-example-tests)
+(given task-concurrency-property-test)
+(given task-disclosure-property-test)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — finalisation
+;; ----------------------------------------------------------------------------
+(given task-http-api-docs)
+(given task-adversarial-review)
+
+;; ============================================================================
+;; Task metadata
+;; ============================================================================
+
+(meta task-schema-extension
+  (description
+    "Extend cbcl-storage's receipt row with two fields: idempotency_key "
+    "(binary, nullable) and originating_principal (binary). Both are written "
+    "alongside the existing ask append. Backward-compatible: existing rows "
+    "without these fields read as nullable defaults.")
+  (acceptance
+    "cbcl-storage:append-ask/5 accepts an additional principal parameter and "
+    "an optional idempotency key; rows are inserted with both fields; "
+    "cbcl-storage:get-receipt/1 returns rows with the new fields visible; "
+    "existing tests continue to pass with default-null idempotency_key on "
+    "rows submitted without the header.")
+  (validates "SPEC-011/REQ-002 SPEC-011/CON-002")
+  (artefact "apps/cbcl_router/src/cbcl-storage.lfe"))
+
+(meta task-unique-index-sidecar
+  (description
+    "Add a separate ETS table cbcl-idempotency-index mapping idempotency_key "
+    "to receipt_id. The table is set-keyed and inserts use ets:insert_new/2 "
+    "for atomic uniqueness — concurrent inserts of the same key result in "
+    "exactly one success and N-1 immediate failures, which the dispatcher "
+    "translates into the lookup path. Lifecycle: index entry written in the "
+    "same logical operation as the receipt-row insert; never separately "
+    "evicted (REQ-005); cleared on storage gen_server restart (matches "
+    "current ETS-only receipt-log semantics).")
+  (acceptance
+    "Table created in cbcl-storage init/1; ets:insert_new used for inserts; "
+    "a property test demonstrates that N concurrent processes inserting the "
+    "same key result in exactly one success; an integration test demonstrates "
+    "that the index entry is queryable via the storage module's API.")
+  (validates "SPEC-011/REQ-002 SPEC-011/CON-002")
+  (artefact "apps/cbcl_router/src/cbcl-storage.lfe"))
+
+(meta task-dispatcher-lookup
+  (description
+    "Implement the lookup-before-insert path in cbcl-dispatcher:submit/5. "
+    "Before persisting a new receipt, query the cbcl-idempotency-index for "
+    "the submitted key (if non-null). On match, fetch the existing receipt "
+    "row, compare originating_principal: same → return the existing "
+    "receipt_id with the idempotent_replay flag set; different → return "
+    "{error, idempotency-conflict}. On miss, proceed with the existing "
+    "submission path. Threads the idempotency-key parameter through "
+    "submit/4 and submit/5 — currently accepted as a parameter but only "
+    "used for logging.")
+  (acceptance
+    "Three explicit return paths from submit/5 — fresh, replay, conflict — "
+    "with the existing 'ok' arity changed to surface idempotent_replay as a "
+    "boolean. cbcl-ingress-handler maps each to the documented HTTP response. "
+    "Existing dispatcher tests continue to pass with the idempotent_replay "
+    "field set to false on every existing test path.")
+  (validates "SPEC-011/REQ-003 SPEC-011/REQ-004 SPEC-011/ADR-001 SPEC-011/ADR-003")
+  (artefact "apps/cbcl_router/src/cbcl-dispatcher.lfe"))
+
+(meta task-ingress-validation
+  (description
+    "Extract the Idempotency-Key header in cbcl-ingress-handler (already "
+    "present at line 39 — currently passed through to dispatcher and "
+    "ignored). Apply REQ-001 validation: length 1-255 bytes, printable ASCII "
+    "0x21-0x7E only. Non-conforming values return HTTP 400 with the "
+    "documented application/problem+json body. Missing header is valid "
+    "(submission proceeds with idempotency_key=null).")
+  (acceptance
+    "Helper function validates the key per REQ-001 rules; rejection emits "
+    "the documented 400 problem-json body; valid keys are threaded to the "
+    "dispatcher; absent header bypasses validation cleanly.")
+  (validates "SPEC-011/REQ-001 SPEC-011/NFR-001 SPEC-011/CON-001")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-ingress-response-shape
+  (description
+    "Update the 202 response body in cbcl-ingress-handler:respond-202 to "
+    "include the idempotent_replay boolean (sourced from the dispatcher's "
+    "return per task-dispatcher-lookup). Add Location: /receipts/v1/<id> "
+    "and Cache-Control: private, max-age=86400 headers (NFR-002). Add the "
+    "409 response path for cross-principal idempotency-key conflicts "
+    "(REQ-003 case 2). The 409 body MUST contain only the documented three "
+    "fields — no receipt-id, no principal, no state — verified by "
+    "task-disclosure-property-test.")
+  (acceptance
+    "202 body shape matches CON-001 post-conditions; Location and Cache-"
+    "Control headers present on every 202; 409 path emits the byte-exact "
+    "documented body; no other endpoints affected.")
+  (validates "SPEC-011/REQ-003 SPEC-011/REQ-004 SPEC-011/NFR-002 SPEC-011/CON-001")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-example-tests
+  (description
+    "Implement TEST-001, TEST-002, TEST-004, TEST-005, TEST-007, TEST-008 "
+    "as example-based tests in a new test module cbcl-idempotency-tests. "
+    "Each test is positive + at least one negative variant per the "
+    "Requirement-Targeted Test Decomposition pattern. Coverage spans "
+    "REQ-001 through REQ-004 inclusive. Excludes the concurrency property "
+    "(task-concurrency-property-test) and the disclosure property "
+    "(task-disclosure-property-test) — those are separate tasks because "
+    "they need different test machinery.")
+  (acceptance
+    "New test module compiles and passes; the six listed TEST-### entries "
+    "are each represented by a deftest with positive and negative paths; "
+    "tests are visible in the rebar3 eunit run and contribute to the "
+    "global pass count documented in docs/status.md.")
+  (validates "SPEC-011/TEST-001 SPEC-011/TEST-002 SPEC-011/TEST-004 SPEC-011/TEST-005 SPEC-011/TEST-007 SPEC-011/TEST-008")
+  (artefact "apps/cbcl_router/test/cbcl-idempotency-tests.lfe"))
+
+(meta task-concurrency-property-test
+  (description
+    "Implement TEST-003 as a property-based test: N concurrent processes "
+    "submit identical requests with the same Idempotency-Key from the same "
+    "principal; the invariant is that exactly one receipt row exists with "
+    "that key after all completes and N-1 responses carry idempotent_replay "
+    "true with the same receipt_id. Use proper (or whichever property "
+    "framework is already in the project's dev-deps; fall back to a hand-"
+    "rolled concurrent eunit if no framework is present). The property is "
+    "non-trivial because it exercises the ets:insert_new atomicity that "
+    "task-unique-index-sidecar relies on.")
+  (acceptance
+    "Test runs N=100 concurrent submissions over 1000 iterations; the "
+    "invariant holds in every iteration; failure messages shrink to the "
+    "minimal repro (per property-based-testing conventions).")
+  (validates "SPEC-011/TEST-003 SPEC-011/REQ-002")
+  (artefact "apps/cbcl_router/test/cbcl-idempotency-tests.lfe"))
+
+(meta task-disclosure-property-test
+  (description
+    "Implement TEST-006 as an explicit byte-for-byte assertion that the 409 "
+    "response body is constant — does not vary with the existing receipt's "
+    "id, state, principal, or any other observable. This is a security "
+    "property; the test asserts the absence of information leakage from "
+    "cross-principal collision responses. The test submits N receipts from "
+    "principal P1 with varying keys, then probes from P2 with the same "
+    "keys, and asserts each 409 body is byte-identical to a constant.")
+  (acceptance
+    "Test compares 409 bodies via exact byte equality (not structural "
+    "comparison); test fails if any field varies across the N attempts; "
+    "the documented constant is extracted to a shared module constant so "
+    "the test and the implementation cannot drift independently.")
+  (validates "SPEC-011/TEST-006 SPEC-011/REQ-003")
+  (artefact "apps/cbcl_router/test/cbcl-idempotency-tests.lfe"))
+
+(meta task-http-api-docs
+  (description
+    "Update docs/HTTP-API.md with the Idempotency-Key header semantics, "
+    "the new 202 body fields (idempotent_replay, Location, Cache-Control), "
+    "the 400 path for invalid keys, and the 409 path for cross-principal "
+    "collisions. Include a producer-side recipe: 'generate UUIDv4, retry "
+    "on 5xx/timeout with the same key, observe idempotent_replay to "
+    "distinguish fresh acceptance from replay.'")
+  (acceptance
+    "docs/HTTP-API.md contains a top-level section on idempotency; the "
+    "endpoint reference lists Idempotency-Key as an accepted optional "
+    "header; all three response status codes (202, 400, 409) are documented "
+    "with their bodies; the producer recipe is copy-pasteable.")
+  (validates "SPEC-011/CON-001")
+  (artefact "docs/HTTP-API.md"))
+
+(meta task-adversarial-review
+  (description
+    "Per PROTO-001 Constitutional Principle 12 (Adversarial Review), the "
+    "implementation MUST be reviewed by a fresh-context agent before merge. "
+    "The reviewer is given only the spec (SPEC-011) and the deliverable "
+    "(the diff), and is instructed to find defects. The review session is "
+    "explicitly distinct from the implementing session. Findings categorised "
+    "per the PROTO-001 finding template (spec-gap, implementation-error, "
+    "design-error, test-gap, environment, process); blocking findings "
+    "resolve before merge.")
+  (acceptance
+    "Review transcript exists, attached to the PR or stored under "
+    "review-artifacts/. Zero blocking findings, OR all blocking findings "
+    "have an associated fix commit and the reviewer has reconfirmed.")
+  (validates "PROTO-001/Constitutional-Principle-12")
+  (artefact "review-artifacts/IMPL-011-adversarial-review.md"))
+
+;; ============================================================================
+;; Readiness rules — sequencing the work
+;; ============================================================================
+;; The dispatcher and ingress changes both depend on the storage layer
+;; landing first. Tests depend on all implementation tasks. Docs and review
+;; can proceed in parallel with tests once implementation is complete.
+
+;; --- storage layer (no prerequisites) ---------------------------------------
+(normally r-ready-schema-extension
+  task-schema-extension
+  ready-schema-extension)
+
+(normally r-ready-unique-index-sidecar
+  (and task-unique-index-sidecar completed-schema-extension)
+  ready-unique-index-sidecar)
+
+;; --- dispatcher (depends on storage) ----------------------------------------
+(normally r-ready-dispatcher-lookup
+  (and task-dispatcher-lookup completed-unique-index-sidecar)
+  ready-dispatcher-lookup)
+
+;; --- ingress (depends on dispatcher) ----------------------------------------
+(normally r-ready-ingress-validation
+  (and task-ingress-validation completed-dispatcher-lookup)
+  ready-ingress-validation)
+
+(normally r-ready-ingress-response-shape
+  (and task-ingress-response-shape completed-dispatcher-lookup)
+  ready-ingress-response-shape)
+
+;; --- tests (depend on implementation complete) ------------------------------
+(normally r-ready-example-tests
+  (and task-example-tests
+       completed-ingress-validation
+       completed-ingress-response-shape)
+  ready-example-tests)
+
+(normally r-ready-concurrency-property-test
+  (and task-concurrency-property-test completed-unique-index-sidecar)
+  ready-concurrency-property-test)
+
+(normally r-ready-disclosure-property-test
+  (and task-disclosure-property-test completed-ingress-response-shape)
+  ready-disclosure-property-test)
+
+;; --- finalisation (parallel after impl) -------------------------------------
+(normally r-ready-http-api-docs
+  (and task-http-api-docs completed-ingress-response-shape)
+  ready-http-api-docs)
+
+(normally r-ready-adversarial-review
+  (and task-adversarial-review
+       completed-example-tests
+       completed-concurrency-property-test
+       completed-disclosure-property-test
+       completed-http-api-docs)
+  ready-adversarial-review)
+
+;; ============================================================================
+;; Assignment rules — agent-hugo handles implementation; reviewer handles review
+;; ============================================================================
+
+(normally r-assign-schema-extension          (and ready-schema-extension          agent-hugo-available)     assign-to-schema-extension-hugo)
+(normally r-assign-unique-index-sidecar      (and ready-unique-index-sidecar      agent-hugo-available)     assign-to-unique-index-sidecar-hugo)
+(normally r-assign-dispatcher-lookup         (and ready-dispatcher-lookup         agent-hugo-available)     assign-to-dispatcher-lookup-hugo)
+(normally r-assign-ingress-validation        (and ready-ingress-validation        agent-hugo-available)     assign-to-ingress-validation-hugo)
+(normally r-assign-ingress-response-shape    (and ready-ingress-response-shape    agent-hugo-available)     assign-to-ingress-response-shape-hugo)
+(normally r-assign-example-tests             (and ready-example-tests             agent-hugo-available)     assign-to-example-tests-hugo)
+(normally r-assign-concurrency-property-test (and ready-concurrency-property-test agent-hugo-available)     assign-to-concurrency-property-test-hugo)
+(normally r-assign-disclosure-property-test  (and ready-disclosure-property-test  agent-hugo-available)     assign-to-disclosure-property-test-hugo)
+(normally r-assign-http-api-docs             (and ready-http-api-docs             agent-hugo-available)     assign-to-http-api-docs-hugo)
+(normally r-assign-adversarial-review        (and ready-adversarial-review        agent-reviewer-available) assign-to-adversarial-review-reviewer)
