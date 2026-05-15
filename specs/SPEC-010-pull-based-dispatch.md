@@ -78,6 +78,8 @@ These two traditions agree on the shape of the answer: persistent named resource
 
 **Key affordance:** `(meta (ready :dialects (X Y)))` advertises readiness for a set of dialects. Router replies with at most one ask frame, or nothing if the pending queue is empty for those dialects. Agent loops: ready → receive ask → work (with periodic `(meta (heartbeat :receipt R))` if work exceeds heartbeat cadence) → terminal → ready.
 
+**Reference embodiment:** [[hark]] is the canonical agent client — a Rust per-user daemon that holds one router WebSocket *per `hark init`-created agent handle*. From the router's perspective each handle is a distinct agent-id; the daemon multiplexes locally between handles and CLI invocations but does not aggregate handles onto a single WebSocket. Per-handle `:max-concurrency 1` therefore matches hark's current architecture: a `hark recv`-driven worker handles exactly one conversation at a time and signals ready when its CLI emits the terminal. Other agent embodiments (in-tree LFE agents, bespoke external agents) may choose different multiplexing strategies; the protocol does not require hark's specific shape.
+
 ### Operator
 
 **Goals:** Tune queue depth and lease parameters per deployment, observe queue depth and dead-letter rate, manually inspect dead-lettered receipts, configure per-dialect overrides for long-running operations.
@@ -301,6 +303,34 @@ These two traditions agree on the shape of the answer: persistent named resource
 - [[#REQ-005]]
 - [[SPEC-041]]
 - [[Mnesia]]
+
+### ADR-010: Thread-affinity routing preserved under pull-based dispatch
+
+**Decision:** Conversation continuations (frames carrying `:thread R` for an existing receipt R) are routed preferentially to the agent that most recently held R's lease, subject to readiness and dialect-match constraints. Affinity is encoded as a field on the receipt row (`last_lease_holder_agent_id`), not as session state.
+
+**Alternatives considered:**
+
+- *Drop thread-affinity entirely under the new model.* Rejected because it would silently regress the property tested by `thread-affinity-does-not-cross-dialect-boundary` (current `cbcl-dialect-distribution-tests.lfe:299-321`) and would force agents to rebuild conversation context from scratch on every follow-up frame in a multi-turn dialogue. Loss of working context is the operationally expensive failure mode this property prevents.
+- *Sticky session via [[Cowboy]] connection routing.* Rejected because it would tie affinity to WS connection identity rather than agent identity. A hark daemon reconnecting (same agent-id, new pid) would lose affinity even though the agent identity is unchanged.
+- *Producer specifies the agent-id explicitly.* Rejected because producers don't and shouldn't know the substrate's agent topology; affinity is a routing optimisation, not a manual switch.
+
+**Why this is the right shape:**
+
+- Affinity-as-row-field is the same architectural pattern as lease-as-row-field (ADR-003) and ready-as-registry-field (ADR-004) — every routing-relevant fact lives on a named resource, never in dispatcher process memory.
+- Field semantics are simple: set on every `pending → leased` transition, never cleared. A receipt's affinity target is "the agent who most recently held this work," which is exactly the agent with the most relevant conversation context.
+- Naturally composes with redispatch: if A held R, then A crashed and B picked it up, then a follow-up arrives, B is the right target — not the original A. The "most recent" semantic captures this automatically.
+- Survives reconnect: hark daemon disconnects with agent-id `worker-7`, reconnects with same id and new WS pid. `last_lease_holder_agent_id = worker-7` still matches the (newly-registered) `worker-7` and affinity applies. The agent's local hark-side state has the conversation context (or doesn't — the agent's responsibility).
+- Dialect-scoping prevents the bug the existing test catches: an agent advertising dialect X cannot be made to handle a follow-up in dialect Y just because it held the original receipt.
+
+**Trade-off accepted:** Affinity is a hint, not a guarantee. If the target agent is busy at the time the follow-up arrives, the system will not block waiting for it — the follow-up goes to whichever ready agent matches the dialect. Producers requiring strict same-worker semantics must implement that at the application layer (e.g., by serialising their submissions and waiting for terminals before sending follow-ups).
+
+**Reference to [[hark]]:** Hark's MVP explicitly states "The daemon does not track in-flight thread ids" (hark/specs/router-protocol.md L220-222). The router is the authoritative source of thread→agent mapping. This ADR formalises that contract under the new dispatch model.
+
+**Trace:**
+- [[#REQ-015]]
+- [[#TEST-020]]
+- [[#TEST-021]]
+- [[#CON-005]]
 
 ---
 
@@ -534,6 +564,31 @@ If the agent omits `:dialects` from the ready frame, the router SHALL interpret 
 - [[#TEST-018]]
 - [[#CON-002]]
 
+### REQ-015: Thread-affinity routing for conversation continuations
+
+When a producer ask carries a `:thread R` parameter referring to an existing receipt R, the router SHALL prefer the agent that previously held R's lease over other ready agents, subject to two scoping constraints.
+
+**Affinity target selection.** The affinity target is the `agent_id` recorded in R's `last_lease_holder_agent_id` field (CON-005). This field is set on every `pending → leased` transition and is NEVER cleared, so it persists through completion, redispatch, and dead-letter.
+
+**Affinity is applied iff ALL of the following hold:**
+
+1. The affinity target is currently registered with `ready=true`.
+2. The affinity target advertises the dialect of the new inbound frame (NOT necessarily the dialect of R — see scope constraint 2 below).
+3. The pending queue contains a receipt for that dialect (i.e., normal selection would have picked something).
+
+**Scope constraint 1: affinity within a single receipt.** Multiple frames carrying the same `:thread R` SHALL route to the same agent for as long as that agent meets the conditions above. This preserves multi-turn conversation context on a single worker.
+
+**Scope constraint 2: dialect boundary.** Affinity SHALL NOT smuggle work in dialect Y to an agent that only advertises dialect X, even if that agent previously handled receipt R in dialect X and the new frame carries `:thread R`. If the affinity target does not advertise the new frame's dialect, affinity is abandoned and standard ready-set selection applies.
+
+**Fall-through.** When affinity does not apply (target not ready, target no longer registered, target does not advertise the new dialect, or `:thread` references a receipt that has never been leased), the router SHALL use standard ready-set selection per REQ-002.
+
+**Trace:**
+- [[#TEST-020]]
+- [[#TEST-021]]
+- [[#CON-001]]
+- [[#CON-005]]
+- [[#ADR-010]]
+
 ---
 
 ## Non-Functional Requirements
@@ -738,6 +793,8 @@ This is enforced by implementing every transition as a single Mnesia transaction
 | `lease_expires_at` | monotonic_time nullable | Non-null iff `state=leased` |
 | `redispatch_count` | integer | Initial 0, incremented per REQ-009 |
 | `dead_letter_reason` | binary nullable | Set iff `state=dead-letter` |
+| `last_lease_holder_agent_id` | binary nullable | Updated on every `pending → leased`; never cleared. Used by REQ-015 thread-affinity. |
+| `thread_parent` | binary nullable | Set iff the submission carried `:thread R`. Stores the parent receipt-id for affinity lookup and conversation-history reconstruction. |
 | `created_at` | monotonic_time | Set once at row insertion |
 | `body_bytes` | binary | Original CBCL bytes (per SPEC-041) |
 
@@ -748,6 +805,7 @@ This is enforced by implementing every transition as a single Mnesia transaction
 - Secondary: `(dialect, state, created_at)` for queue-head lookups
 - Secondary: `(state, lease_expires_at)` for sweeper scans
 - Secondary: `(lease_holder.pid)` for fast-path redispatch on `DOWN`
+- Secondary: `last_lease_holder_agent_id` (lookup by agent-id for thread-affinity)
 
 **GET response (JSON):**
 
@@ -929,6 +987,28 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 
 **Property-based:** Under N concurrent producers, M concurrent agents, K concurrent operators querying receipt status, no observer ever sees a receipt in an intermediate state. State transitions are observable as discrete jumps between the four valid states.
 
+### TEST-020: Thread-affinity prefers previous lease holder
+
+**Validates:** [[#REQ-015]]
+
+**Positive:** Agents A and B both advertise dialect D. A sends ready first; producer submits ask in D; A receives it (becomes `last_lease_holder_agent_id`). A terminates. Both A and B send ready. Producer submits a follow-up frame in D carrying `:thread <R>` where R is the previous receipt. The new receipt is dispatched to A, not B, even though B is also ready.
+
+**Positive (redispatch case):** A acquires lease on R, then A's WS dies. R redispatches to B. B terminates. A reconnects (same agent-id, new pid). A and B both ready. Follow-up frame with `:thread R` arrives. Dispatch goes to B (the most recent holder), not A (the original).
+
+**Negative-output (affinity target unavailable):** A held R, A disconnects permanently. B is the only ready agent in D. Follow-up with `:thread R` arrives. Dispatch falls through to B without spurious delay.
+
+**Negative-output (affinity target not yet ready):** A held R and is registered but not yet ready (currently in another conversation). B is ready. Follow-up with `:thread R` arrives. Dispatch goes to B; the system does NOT wait for A to become ready.
+
+### TEST-021: Thread-affinity respects dialect boundary
+
+**Validates:** [[#REQ-015]] scope constraint 2.
+
+**Positive (existing test preserved):** Agent A advertises dialect-x only. Producer submits in dialect-x → R lands on A. Follow-up frame in dialect-y carrying `:thread R` arrives. A does NOT advertise dialect-y. If no other agent advertises dialect-y and is ready, the follow-up sits in `state=pending` for dialect-y; A is NOT dispatched the dialect-y work even though it holds R. If the per-dialect queue cap is hit, the standard pending-queue-full overflow applies.
+
+**Negative-output:** Verify that under no circumstances does affinity force dispatch of dialect-y work to a dialect-x-only agent.
+
+This test is the direct successor of `thread-affinity-does-not-cross-dialect-boundary` in `cbcl-dialect-distribution-tests.lfe:299-321`; the invariant is preserved across the architectural rewrite.
+
 ---
 
 ## Observability
@@ -1005,6 +1085,16 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 
 **Trace:** [[#REQ-009]]
 
+### OBS-010: Thread-affinity hit rate
+
+**Metric:** Counter pair. `cbcl_router.thread_affinity.{hits,misses}_total{dialect=<name>}`
+
+A "hit" is recorded when a frame carrying `:thread R` is dispatched to the agent in `last_lease_holder_agent_id`. A "miss" is recorded when affinity falls through (target unavailable, target lacks the new dialect, target not ready). Threads where `:thread` references a never-leased receipt are recorded separately as `unmatched_thread`.
+
+**Use:** Validates that affinity is doing useful work; a low hit rate suggests either heavy redispatch (agents crashing mid-conversation) or producer patterns that don't benefit from affinity.
+
+**Trace:** [[#REQ-015]]
+
 ---
 
 ## Open Questions
@@ -1039,6 +1129,16 @@ The design is federation-ready by construction but unspecified. A downstream rou
 
 **Decision deferred to:** A future federation specification.
 
+### OQ-006: Cross-principal threading authorization
+
+REQ-015 routes follow-up frames with `:thread R` to R's last lease holder regardless of who submitted the follow-up. If producer P1 submits R, and producer P2 then submits a follow-up carrying `:thread R`, the new frame routes to R's handler. The current implementation (`cbcl-dispatcher.lfe:279-313`) has the same property — this spec preserves rather than changes behaviour.
+
+Whether this is a security issue depends on the threat model. Thread-ids are 16-byte random tokens, so guessing them is computationally infeasible. But if a thread-id is logged, embedded in an error message, or otherwise leaked, an attacker could submit follow-ups in someone else's thread. The follow-up's work is still authenticated as P2's, but the agent receives a frame in a conversation context it associates with P1.
+
+**Recommendation:** Defer. V1 preserves current behaviour. A follow-up specification could add a `thread_owner_principal_id` field, enforcing same-principal follow-ups by default with an opt-in flag for cross-principal threading.
+
+**Decision deferred to:** A follow-up specification (likely paired with producer-initiated cancellation OQ-003, since both are about producer-receipt ownership).
+
 ---
 
 ## Migration Path
@@ -1057,6 +1157,8 @@ This specification is breaking with respect to the current dispatcher behaviour 
 
 6. **Wire idempotency-key through.** Ingress reads it (already does); dispatcher uses it for the dedup lookup.
 
-7. **Deprecate the old push-based path.** Once all producer SDKs and agent SDKs support the pull-based protocol, the push-only code can be removed. A grace period is needed because agent SDKs in the field must be updated.
+7. **Preserve thread-affinity under the new model.** Port the current thread-affinity routing (`cbcl-dispatcher.lfe:279-313`) to query `last_lease_holder_agent_id` from Mnesia rather than `cbcl-inflight` ETS, including the dialect-scope guard tested in `cbcl-dialect-distribution-tests.lfe:299-321`. This is the smallest distinct unit of work and can ship alongside step 5.
+
+8. **Deprecate the old push-based path.** Once all producer SDKs and agent SDKs support the pull-based protocol, the push-only code can be removed. A grace period is needed because agent SDKs in the field must be updated. Coordinate with [[hark]] release cadence — hark is the canonical agent client and its update completes the producer-side rollout.
 
 Each step is independently shippable and testable. Steps 1-4 introduce no behaviour change to producers or existing agents. Step 5 is the protocol change. Step 6 wires the missing idempotency. Step 7 is cleanup.
