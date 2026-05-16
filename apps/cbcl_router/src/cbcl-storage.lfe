@@ -87,17 +87,29 @@
 ;; row. The index table is `public` so the dispatcher can call this directly
 ;; from its process — no extra gen_server hop on the hot path.
 (defun claim-idempotency-key (key receipt-id principal)
-  (case (ets:insert_new (IDEM-TABLE)
-          (tuple key receipt-id principal))
-    ('true (tuple 'ok 'claimed))
-    ('false
-     (case (ets:lookup (IDEM-TABLE) key)
-       (()
-        ;; Race: row was deleted between our insert_new and our lookup.
-        ;; Treat as a fresh claim attempt — retry once.
-        (claim-idempotency-key key receipt-id principal))
-       ((cons row _)
-        (tuple 'conflict (element 2 row) (element 3 row)))))))
+  (claim-idempotency-key key receipt-id principal 3))
+
+;; Bounded-retry variant of the claim. The deleted-row race (insert_new
+;; returns false, but a concurrent deleter removed the row before we
+;; could look it up) is defensive against future retention policies;
+;; today nothing deletes from the index. The bound prevents starvation
+;; under any future adversarial deletion path: 3 attempts then give up
+;; with an explicit error rather than spinning indefinitely.
+(defun claim-idempotency-key
+  ((_key _receipt-id _principal 0)
+   (tuple 'error 'claim-retry-exhausted))
+  ((key receipt-id principal attempts)
+   (case (ets:insert_new (IDEM-TABLE)
+           (tuple key receipt-id principal))
+     ('true (tuple 'ok 'claimed))
+     ('false
+      (case (ets:lookup (IDEM-TABLE) key)
+        (()
+         ;; Race: row was deleted between insert_new and lookup. Retry
+         ;; with decremented budget.
+         (claim-idempotency-key key receipt-id principal (- attempts 1)))
+        ((cons row _)
+         (tuple 'conflict (element 2 row) (element 3 row))))))))
 
 ;; Read-only lookup, used by the dispatcher for the replay-status check
 ;; on a known-existing key. Returns {ok, receipt-id, principal} or

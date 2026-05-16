@@ -145,7 +145,7 @@
                       (id         id))))
     (case (catch (cbcl-dispatcher:submit message bytes principal
                                           'undefined reply-to))
-      ((tuple 'ok receipt-id _seq _cap _to _replay)
+      ((tuple 'ok receipt-id _seq _cap _to _replay _status)
        (case (collect-reply-bytes receipt-id)
          (() (tuple 'ok state))
          (frames

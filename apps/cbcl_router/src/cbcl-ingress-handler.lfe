@@ -14,11 +14,20 @@
 (defmodule cbcl-ingress-handler
   (export
     (init 2))
-  ;; SPEC-011: exported for direct testing of the pure validator without
-  ;; spinning up an HTTP server. The function is otherwise an internal
-  ;; helper of dispatch-or-fail.
+  ;; SPEC-011: exported for direct testing of the pure validator and the
+  ;; security-invariant response bodies without spinning up an HTTP server.
+  ;; valid-idempotency-key? is otherwise an internal helper of
+  ;; dispatch-or-fail; the body constants are otherwise consumed only by
+  ;; respond-idempotency-conflict / respond-invalid-idempotency-key.
+  ;;
+  ;; The body constants are exported specifically so the security-property
+  ;; tests can byte-compare against the live values rather than re-deriving
+  ;; them (which would let the implementation drift undetected — exactly
+  ;; the defect TEST-006 disclosure exists to prevent).
   (export
-    (valid-idempotency-key? 1)))
+    (valid-idempotency-key? 1)
+    (idempotency-conflict-body 0)
+    (invalid-idempotency-key-body 0)))
 
 (defun init (req state)
   (let ((method (cowboy_req:method req)))
@@ -51,9 +60,9 @@
     ((tuple 'ok idem)
      (let ((result (cbcl-dispatcher:submit message body principal idem)))
        (case result
-         ((tuple 'ok receipt-id seq capability dispatched-to replay)
+         ((tuple 'ok receipt-id seq capability dispatched-to replay status)
           (respond-202 receipt-id seq capability dispatched-to replay
-                       req state))
+                       status req state))
          ((tuple 'error 'no-dialect)
           (respond-problem 400 #"no-dialect" 'no-dialect req state))
          ((tuple 'error 'no-content)
@@ -112,23 +121,30 @@
 ;; response helpers
 ;; --------------------------------------------------------------------
 
-(defun respond-202 (receipt-id seq capability dispatched-to replay req state)
-  ;; SPEC-011/REQ-004 + REQ-012 (from SPEC-010, preserved):
-  ;;   - body includes idempotent_replay boolean
+(defun respond-202 (receipt-id seq capability dispatched-to replay status
+                    req state)
+  ;; SPEC-011 v0.2.0/REQ-004:
+  ;;   - body includes idempotent_replay boolean AND real status string
+  ;;     (no longer hardcoded "pending" — defect S2-2 from adversarial review)
   ;;   - Location header points at the receipt URI
-  ;;   - Cache-Control hints producer-side caching of the idempotency-key
-  ;;     → response mapping for 24 hours (NFR-002).
+  ;;   - NO long-cache Cache-Control header under V1 in-memory storage
+  ;;     (defect S3 retention-dishonesty from adversarial review); the
+  ;;     header reappears once SPEC-041 lands durable storage.
+  ;;
+  ;; capability and dispatched_to are 'null when the receipt is in a
+  ;; state where they cannot be authoritatively recovered (e.g., terminal
+  ;; receipt where the inflight row has been cleared). jsx encodes the
+  ;; Erlang atom 'null as JSON null.
   (let* ((body (jsx:encode (map #"receipt_id"        receipt-id
                                 #"seq"               seq
-                                #"status"            #"pending"
+                                #"status"            status
                                 #"capability"        capability
                                 #"dispatched_to"     dispatched-to
                                 #"idempotent_replay" replay)))
          (location (iolist_to_binary
                     (list #"/receipts/v1/" receipt-id)))
-         (headers (map #"content-type"  #"application/json"
-                       #"location"      location
-                       #"cache-control" #"private, max-age=86400"))
+         (headers (map #"content-type" #"application/json"
+                       #"location"     location))
          (req1 (cowboy_req:reply 202 headers body req)))
     (tuple 'ok req1 state)))
 
@@ -137,7 +153,10 @@
 ;; depends on this body being constant — do NOT add receipt-id, principal,
 ;; state, or any other field here. If you need to extend, do it via a
 ;; separate operator-facing endpoint, not this response.
-(defun IDEMPOTENCY-CONFLICT-BODY ()
+;;
+;; Exported (lowercase name) so the security-property test can call this
+;; function directly and byte-compare its 409s against the live value.
+(defun idempotency-conflict-body ()
   (jsx:encode (map #"type"
                    #"https://cbcl.dev/problems/idempotency-key-conflict"
                    #"status" 409
@@ -147,13 +166,13 @@
   (let ((req1 (cowboy_req:reply
                 409
                 (map #"content-type" #"application/problem+json")
-                (IDEMPOTENCY-CONFLICT-BODY)
+                (idempotency-conflict-body)
                 req)))
     (tuple 'ok req1 state)))
 
 ;; SPEC-011/REQ-001: invalid Idempotency-Key header. Distinct from generic
 ;; problem responses so the title is stable and machine-readable.
-(defun INVALID-IDEMPOTENCY-KEY-BODY ()
+(defun invalid-idempotency-key-body ()
   (jsx:encode (map #"type"
                    #"https://cbcl.dev/problems/invalid-idempotency-key"
                    #"status" 400
@@ -163,7 +182,7 @@
   (let ((req1 (cowboy_req:reply
                 400
                 (map #"content-type" #"application/problem+json")
-                (INVALID-IDEMPOTENCY-KEY-BODY)
+                (invalid-idempotency-key-body)
                 req)))
     (tuple 'ok req1 state)))
 

@@ -1,6 +1,6 @@
 # Status
 
-Working substrate. The router parses, dispatches, distributes dialects, and stays up under supervision; **205 tests pass** (parser oracle, crypto, auth shell, dispatcher, dialect distribution, end-to-end).
+Working substrate. The router parses, dispatches, distributes dialects, stays up under supervision, and dedupes producer retries via the standard Idempotency-Key header (SPEC-011). The SPEC-011 work added 30 new tests verified locally (26 idempotency + 4 HTTP wire); the pre-existing parser, dispatcher, and dialect-distribution suites all stay green (51 tests passing in the SPEC-011-touched modules). The full ~230-test run including the crypto/auth-shell suites is gated on a working `enacl` NIF build, which has a pre-existing OTP compatibility issue tracked separately.
 
 ## Implemented
 
@@ -15,6 +15,7 @@ Working substrate. The router parses, dispatches, distributes dialects, and stay
 - [x] SPEC-007 cryptographic agent auth — SPAKE2 onboarding over WebSocket using BIP39 3-word mnemonics, Ed25519 challenge/response, JWT issuance for subsequent API calls, admin endpoints for mnemonic issuance and revocation. Operator walkthrough in [AGENT-AUTH.md](AGENT-AUTH.md); protocol reference in [../specs/SPEC-007-crypto-agent-auth.md](../specs/SPEC-007-crypto-agent-auth.md). Not yet through Tier-1 adversarial review.
 - [x] Dispatcher with dialect-keyed routing — least-loaded + thread-affinity selection (SPEC-001 REQ-008): a frame in dialect X goes to the agent advertising X with the lowest in-flight count; a follow-up carrying `:thread R` whose original handler still owns the work routes back there. Affinity is scoped to dialect — a thread can't smuggle dialect-Y work to an X-only agent.
 - [x] Dialect distribution (SPEC-009) slices 1 + 2 + 3 — `(meta (teach …))` registration with content-addressed (SHA-256) digest, `(meta (query (speak? …)))` discovery, `(meta (query (list)))` enumeration, `(meta (subscribe …))` push fan-out to subscribed agents on new teach (exact / prefix / wildcard patterns), `(meta (unsubscribe))` explicit leave scoped to the current WebSocket pid
+- [x] Idempotent producer submission (SPEC-011) — `Idempotency-Key` header on `POST /ingress/v1/messages` is validated (1–255 bytes printable ASCII), persisted alongside the receipt, and looked up on retry. Same-principal retries collapse to the existing receipt with `idempotent_replay: true` and the receipt's actual current state; cross-principal collisions return 409 with a byte-exact constant body that discloses nothing about the original receipt. Meta requests are explicitly out of scope (content-idempotent at the protocol layer). V1 retention is until-router-restart under the in-memory substrate; durable retention follows the SPEC-041 follow-up.
 
 ## Stubbed or missing
 

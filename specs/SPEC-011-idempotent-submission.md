@@ -2,8 +2,11 @@
 id: SPEC-011
 title: Idempotent Submission for the Ingress Endpoint
 status: draft
-version: 0.1.0
-date: 2026-05-15
+version: 0.2.0
+date: 2026-05-17
+revision-history:
+  - 0.1.0 (2026-05-15): Initial draft.
+  - 0.2.0 (2026-05-17): Adversarial-review revisions. (a) Scoped idempotency to ask submissions only — meta requests (teach/query) are content-idempotent at the protocol layer and do not need HTTP-level dedup; removes the conflict-swallowing complexity flagged in review. (b) Tightened NFR-002 Cache-Control to be honest about ETS retention: V1 omits the long-cache hint since storage is in-memory and evaporates on router restart; producer-side caching reintroduced when SPEC-041 lands durable storage. (c) REQ-003 now requires replay responses to carry the receipt's actual current state — explicit list of fields the dispatcher MUST reconstruct.
 author: Anuna Research (https://anuna.io)
 depends-on:
   - SPEC-006 (cbcl-sdk-architecture)
@@ -35,16 +38,17 @@ The fix is small in surface area but precise in semantics: extract the key, look
 
 **In scope:**
 
-- Extraction and validation of the `Idempotency-Key` HTTP header at `/ingress/v1/messages`.
+- Extraction and validation of the `Idempotency-Key` HTTP header at `/ingress/v1/messages` for **ask submissions** (simple-message and dialect-wrapped frames).
 - Storage of the key alongside the receipt row that the request produces.
-- Lookup of the key on every inbound submission; same-principal match returns the existing receipt, cross-principal match returns 409.
+- Lookup of the key on every inbound ask submission; same-principal match returns the existing receipt with its current state, cross-principal match returns 409.
 - Response shape changes that signal idempotent replay to the producer.
-- Producer-side cache hint enabling SDK-local short-circuiting of retry traffic.
 
 **Out of scope:**
 
+- **Meta requests** (`(meta (teach ...))`, `(meta (query ...))`, `(meta (subscribe ...))`). These are content-idempotent at the protocol layer: teach is content-addressed via SHA-256 digest, query is read-only, subscribe is set-membership. Layering HTTP idempotency on top adds complexity (conflict-swallow paths, distinct error semantics) without benefit. Meta requests carrying an `Idempotency-Key` header SHALL have the header ignored (logged once at debug level for visibility; not echoed).
+- Durable producer-side cache hints. V1 omits the `Cache-Control` header on 202 responses because the underlying receipt-log storage is in-memory ETS and evaporates on router restart — producers caching for hours would observe duplicates after a deploy. The hint returns when [[SPEC-041-message-persistence]] lands durable storage.
 - The dispatch model itself (push vs. pull, leases, redispatch). This specification does not change how work is routed to agents — only how submission requests are deduplicated at ingress.
-- Durable receipt log persistence ([[SPEC-041-message-persistence]]). This specification works with the ETS-backed receipt log today and benefits from but does not require Mnesia. The key-retention model is "as long as the receipt exists in storage."
+- Durable receipt log persistence ([[SPEC-041-message-persistence]]). This specification works with the ETS-backed receipt log today and benefits from but does not require Mnesia. The key-retention model is "as long as the receipt exists in storage," explicitly meaning "until router restart" under the V1 substrate.
 - Idempotency for the agent-side WebSocket protocol (hello, ready, terminal frames). This specification covers only the producer-facing HTTP endpoint.
 - Body-content comparison on key match. See [[#OQ-001]] for the deferred decision.
 - Authentication and authorisation. The submitting principal is whatever the existing `cbcl-auth` layer resolves; this specification consumes its output.
@@ -169,11 +173,20 @@ The index implementation MUST guarantee that two concurrent submissions carrying
 
 ### REQ-003: Lookup on retry; same-principal returns existing receipt, cross-principal returns 409
 
-On every inbound submission carrying a validated `Idempotency-Key`, the router SHALL query the unique index defined in REQ-002 before inserting a new receipt.
+On every inbound **ask** submission carrying a validated `Idempotency-Key`, the router SHALL query the unique index defined in REQ-002 before inserting a new receipt. **Meta** submissions (see [[#Scope]]) SHALL skip this lookup; the key has no observable effect on meta paths.
 
 If a matching row exists:
 
-1. **If the submitting principal equals the matched row's `originating_principal`:** The router SHALL return HTTP 202 Accepted with the existing receipt's `receipt_id` and the receipt's current state. The body SHALL carry `idempotent_replay: true` (REQ-004). The inbound message body SHALL NOT be persisted; the original body persists on the existing row. The router MUST NOT initiate a second dispatch.
+1. **If the submitting principal equals the matched row's `originating_principal`:** The router SHALL return HTTP 202 Accepted with the existing receipt's `receipt_id` AND each of the following fields reflecting the receipt's actual state at the time of the response:
+   - `seq` — the sequence number of the original ask row (typically 0). Constant across replays.
+   - `capability` — the original dispatched capability string (`<dialect>:<verb>`). Constant across replays.
+   - `dispatched_to` — the agent-id that received the original dispatch, or `null` if the receipt was never successfully dispatched (e.g. accepted but no eligible agent at the time).
+   - `status` — one of `"pending"` (only the ask row exists; dispatch incomplete or undispatched), `"dispatched"` (in flight with an agent and no terminal yet), `"terminal"` (a reply or error row has been written to the receipt log). Computed by inspecting the receipt's rows at response-generation time, NOT cached at first-submission time.
+
+   The body SHALL carry `idempotent_replay: true` (REQ-004). The inbound message body SHALL NOT be persisted; the original body persists on the existing row. The router MUST NOT initiate a second dispatch.
+
+   Implementations MUST NOT return placeholder, hardcoded, or stale values for these fields. A replay response that returns `"pending"` for a receipt that has actually reached terminal state is a defect, not an acceptable approximation.
+
 2. **If the submitting principal is different from the matched row's `originating_principal`:** The router SHALL return HTTP 409 Conflict with `application/problem+json` body containing only `{type, status: 409, title: "idempotency-key-conflict"}`. The response MUST NOT include the existing receipt's `receipt_id`, the originating principal's identity, the receipt's state, or any other information about the existing receipt beyond the existence of a conflict.
 
 If no matching row exists, the router SHALL proceed with the normal submission path, creating a new receipt row with the key recorded per REQ-002.
@@ -182,6 +195,7 @@ If no matching row exists, the router SHALL proceed with the normal submission p
 - [[#TEST-004]]
 - [[#TEST-005]]
 - [[#TEST-006]]
+- [[#TEST-009]]
 - [[#CON-001]]
 - [[#ADR-001]]
 
@@ -204,10 +218,9 @@ On every 202 Accepted response from `POST /ingress/v1/messages`, the router SHAL
 - `idempotent_replay` SHALL be `true` if the response is a same-principal match against an existing receipt (REQ-003 case 1).
 - `dispatched_to` MAY be present or absent. When present, it indicates the agent-id the receipt was dispatched to (current behaviour); when absent, the receipt has not been dispatched yet at the time the response is generated.
 
-The router SHALL also include the following response headers on every 202:
+The router SHALL also include a `Location: /receipts/v1/<receipt_id>` response header on every 202 (per RFC 7231 §6.3.3 for Accepted responses).
 
-- `Location: /receipts/v1/<receipt_id>` (per RFC 7231 §6.3.3 for Accepted responses)
-- `Cache-Control: private, max-age=86400` (NFR-002 — producer-side cache hint)
+The router SHALL NOT include a long-cache `Cache-Control` header on 202 responses under the V1 in-memory storage substrate (see NFR-002 for the rationale and the post-[[SPEC-041-message-persistence]] policy).
 
 **Trace:**
 - [[#TEST-007]]
@@ -219,7 +232,7 @@ The router SHALL also include the following response headers on every 202:
 
 The router SHALL NOT separately evict idempotency keys from the receipt log. A key remains valid for deduplication for as long as its containing receipt row exists in storage. Any retention or compaction policy applied to the receipt log applies uniformly to its idempotency-key field.
 
-When a receipt row is removed from storage (per the future retention policy decision in [[SPEC-041-message-persistence]] or by any other authorised mechanism), the key is removed with it; a subsequent submission carrying the now-removed key proceeds as a new submission.
+When a receipt row is removed from storage (router restart under V1's in-memory ETS substrate; per the future retention policy decision in [[SPEC-041-message-persistence]]; or by any other authorised mechanism), the key is removed with it; a subsequent submission carrying the now-removed key proceeds as a new submission. **Under the V1 substrate, retention is effectively until-router-restart.** Producers and operators MUST account for this when reasoning about at-most-once guarantees across deployment events.
 
 **Trace:**
 - [[#CON-002]]
@@ -237,13 +250,15 @@ The 255-byte limit is chosen to fit comfortably in a single ETS or Mnesia field,
 
 **Verification:** [[#TEST-002]].
 
-### NFR-002: Producer cache hint
+### NFR-002: Producer cache hint (deferred to durable storage)
 
-The `Cache-Control` header on successful 202 responses SHALL specify `private, max-age=86400` (24 hours).
+V1 SHALL NOT emit a long-cache `Cache-Control` header on 202 responses. Producer SDKs MAY apply their own local caching policy.
 
-This is a hint enabling producer SDKs to cache the `idempotency_key → 202-response` mapping locally for 24 hours, short-circuiting retry-storm traffic before it reaches the wire. Producer SDKs MAY honour this hint or apply tighter local policies. The router does not enforce, nor depend on, producer-side caching.
+**Why deferred:** Under the V1 in-memory ETS substrate, the receipt log evaporates on router restart. A producer caching the `(Idempotency-Key → 202 response)` mapping for hours, retrying within that window against a router that restarted in between, would observe a **new** receipt — and execute side-effecting work twice. The at-most-once guarantee this spec sells holds only between router restarts. Emitting a 24h cache hint over a substrate that does not honour 24h retention would be a documented lie.
 
-**Verification:** Smoke test for header presence on every 202 response.
+When [[SPEC-041-message-persistence]] lands durable receipt-log storage, this NFR is updated to reintroduce `Cache-Control: private, max-age=N` with N matching the receipt-log retention floor.
+
+**Verification:** Smoke test asserts the absence of any `cache-control` header carrying a `max-age > 0` directive on 202 responses; positive presence of `Cache-Control` is reintroduced post-SPEC-041.
 
 ### NFR-003: Dedup-lookup latency
 
@@ -276,13 +291,13 @@ Idempotency-key lookup SHALL add no more than 5 milliseconds (95th percentile) t
 
 - A new receipt row exists in storage with `originating_principal = <authenticated principal>` and, if `Idempotency-Key` was present, `idempotency_key = <header value>`.
 - Response body contains `{receipt_id, seq, status, capability, dispatched_to, idempotent_replay: false}` per REQ-004.
-- Response headers include `Location: /receipts/v1/<receipt_id>` and `Cache-Control: private, max-age=86400`.
+- Response headers include `Location: /receipts/v1/<receipt_id>`. NO long-cache `Cache-Control` header is emitted under V1 (NFR-002).
 
 **Post-conditions on 202 Accepted, idempotent replay:**
 
 - No new receipt row was created.
 - Response body contains the existing receipt's `{receipt_id, seq, status, capability, dispatched_to, idempotent_replay: true}` per REQ-004 — the receipt's CURRENT state, not a cached snapshot.
-- Response headers include `Location: /receipts/v1/<receipt_id>` and `Cache-Control: private, max-age=86400`.
+- Response headers include `Location: /receipts/v1/<receipt_id>`. NO long-cache `Cache-Control` header is emitted under V1 (NFR-002).
 
 **Post-conditions on 400 Bad Request (invalid key):**
 
@@ -383,7 +398,7 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 - JSON body containing exactly `{receipt_id, seq, status, capability, idempotent_replay}` (and optionally `dispatched_to`)
 - `idempotent_replay` is `false`
 - `Location` header equal to `/receipts/v1/<receipt_id>`
-- `Cache-Control` header equal to `private, max-age=86400`
+- NO long-cache `Cache-Control` header (V1; see NFR-002)
 
 ### TEST-008: 202 response shape on idempotent replay
 
@@ -393,7 +408,28 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 - Same `receipt_id` as the first response
 - `idempotent_replay` is `true`
 - `status` reflects the receipt's current state (may differ from first response if dispatch progressed)
-- Same `Location` and `Cache-Control` headers as the first response
+- Same `Location` header as the first response
+- NO long-cache `Cache-Control` header
+
+### TEST-009: Replay reflects later receipt state, not original
+
+**Validates:** [[#REQ-003]] case 1 current-state requirement
+
+**Positive (dispatched):** Producer P submits with `Idempotency-Key: K`. Receipt R is dispatched to agent A; response 1 carries `status="pending"` or `status="dispatched"` and `dispatched_to=A`. **Without** invoking a terminal, P retries with the same key. Response 2 carries the same `receipt_id` and `dispatched_to=A`; `status` is either `"pending"` or `"dispatched"` consistent with R's actual state.
+
+**Positive (terminal):** Drive R to terminal state (a `reply` or `error` row written via `cbcl-storage:append-terminal` or via the agent's WS path). P retries. Response carries `status="terminal"` and `dispatched_to` reflects the agent that handled R.
+
+**Positive (undispatched):** Submit with no agent available for the dialect. R is in the receipt log but `dispatched_to` is `null` / absent. P retries. Response carries `status="pending"` and `dispatched_to=null`.
+
+**Negative-output:** Verify no replay response returns hardcoded placeholder values (`status="pending"` while R is terminal; `capability="replay"`; `dispatched_to="unknown"`). The fields must reflect storage reality.
+
+### TEST-010: Meta requests ignore Idempotency-Key
+
+**Validates:** [[#Scope]] meta exclusion
+
+**Positive:** Submit `(meta (teach @router (define test-d (cbcl) @author)))` with `Idempotency-Key: K-meta`. Submit identical meta request with same key from same principal. Both submissions are processed independently (both produce fresh receipts; neither response carries `idempotent_replay: true`). The key is NOT recorded in the idempotency index.
+
+**Negative-output:** Submit `(meta (teach ...))` with `Idempotency-Key: K-meta`. Then submit an **ask** with the same `K-meta`. The ask SHOULD succeed as a fresh submission — the prior meta request did not claim the key, so it's free for the ask path.
 
 ---
 

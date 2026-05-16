@@ -43,10 +43,11 @@ Raw CBCL bytes — a `(lang <dialect> (<performative> @router "<verb>" :kw val �
 
 **Response — `202 Accepted`** (`Content-Type: application/json`)
 
-Always carries two HTTP headers:
+Always carries:
 
 - `Location: /receipts/v1/<receipt_id>` — RFC 7231 §6.3.3 canonical reference to the receipt resource.
-- `Cache-Control: private, max-age=86400` — hint that producer SDKs may cache the `(Idempotency-Key → 202 response)` mapping locally for 24 hours.
+
+Under V1, no long-cache `Cache-Control` header is emitted. The receipt log is in-memory ETS and evaporates on router restart; advertising a 24h cache hint over an until-restart store would be dishonest. Producer SDKs MAY apply their own short-lived local caching policy. The header reappears once durable receipt-log storage lands.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -99,21 +100,45 @@ The router accepts the standard `Idempotency-Key` header (per the IETF [Idempote
 **Recipe for producers:**
 
 ```python
-import uuid, requests
-key = str(uuid.uuid4())              # Generate a random per-request token
+import uuid
+import time
+import requests
+
+URL          = "http://router.example/ingress/v1/messages"
+AUTH_HEADER  = "Bearer shr_my-key.my-secret"
+REQUEST_BODY = b'(lang elf (ask @router "echo" :text "hello"))'
+
+idempotency_key = str(uuid.uuid4())                   # one token per logical request
+backoff_seconds = 0.5
+
 while True:
-    r = requests.post(URL, headers={"Idempotency-Key": key, ...}, data=body)
-    if r.status_code == 202:
-        body = r.json()
-        if body["idempotent_replay"]:
-            # Already known to the router — work is in flight or done
-            ...
-        receipt = body["receipt_id"]  # Same id across retries
+    response = requests.post(
+        URL,
+        headers={
+            "Authorization":   AUTH_HEADER,
+            "Content-Type":    "application/cbcl",
+            "Idempotency-Key": idempotency_key,
+        },
+        data=REQUEST_BODY,
+        timeout=5,
+    )
+    if response.status_code == 202:
+        result = response.json()
+        receipt_id = result["receipt_id"]              # stable across retries
+        if result["idempotent_replay"]:
+            # Router already saw this key — work is already in flight or finished
+            print(f"replay of {receipt_id} in state {result['status']}")
+        else:
+            print(f"accepted as {receipt_id}, dispatched to {result['dispatched_to']}")
         break
-    elif r.status_code in (429, 500, 502, 503, 504):
-        time.sleep(backoff); continue
+    elif response.status_code in (429, 500, 502, 503, 504):
+        time.sleep(backoff_seconds)
+        backoff_seconds = min(backoff_seconds * 2, 10)
+        continue
+    elif response.status_code == 409:
+        raise Exception("Idempotency-Key collision — choose a fresh key")
     else:
-        raise Exception(f"submission failed: {r.status_code}")
+        raise Exception(f"submission failed: {response.status_code} {response.text}")
 ```
 
 **Validation rules** (REQ-001):
@@ -122,7 +147,7 @@ while True:
 - Bytes in the range 0x21–0x7E inclusive (printable ASCII, no whitespace, no control characters).
 - Recommended: random tokens (UUIDv4, ULID, base64-encoded 256-bit random). Counter-style keys (`req-1`, `req-2`) work but risk cross-producer collisions returning unnecessary 409s.
 
-**Caching:** producer SDKs may cache the local `(Idempotency-Key → 202 response)` mapping for up to 24 hours per the `Cache-Control: private, max-age=86400` header on every 202. This short-circuits retry traffic at the SDK layer before it reaches the wire.
+**Caching:** under V1's in-memory storage, no long-cache `Cache-Control` header is emitted (see the response section above). Producer SDKs MAY cache the `(Idempotency-Key → 202 response)` mapping locally for short windows, but MUST NOT assume the router will honour the key across its own restarts. Durable retention is the subject of a follow-up substrate spec.
 
 **Example**
 

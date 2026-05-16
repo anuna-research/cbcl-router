@@ -469,7 +469,7 @@
            #"(meta (teach @router (define princ-test (cbcl) @author)))")
          (result (submit! teach-bytes principal-map)))
     (case result
-      ((tuple 'ok receipt _seq _cap _to _replay)
+      ((tuple 'ok receipt _seq _cap _to _replay _status)
        (let* ((reply  (parse-reply receipt))
               (params (maps:get 'params reply)))
          (is-equal #"alice" (maps:get 'recipient reply))
@@ -591,18 +591,18 @@
     ((tuple 'ok msg) msg)
     (other (error (tuple 'parse-failed bytes other)))))
 
-;; Helpers updated for the SPEC-011 6-tuple shape. The trailing element
-;; is the idempotent_replay boolean; legacy tests never trigger replay so
-;; it's always 'false.
+;; Helpers updated for the SPEC-011 v0.2.0 7-tuple shape. Trailing
+;; fields are idempotent_replay and status; legacy tests never trigger
+;; replay so replay is 'false and status is "dispatched" or "terminal".
 (defun ok-receipt
-  (((tuple 'ok r _ _ _ _)) r)
+  (((tuple 'ok r _ _ _ _ _)) r)
   ((other) (error (tuple 'submit-not-ok other))))
 
 (defun ok-capability
-  (((tuple 'ok _ _ c _ _)) c))
+  (((tuple 'ok _ _ c _ _ _)) c))
 
 (defun ok-dispatched-to
-  (((tuple 'ok _ _ _ d _)) d))
+  (((tuple 'ok _ _ _ d _ _)) d))
 
 (defun parse-reply (receipt-id)
   (case (cbcl-storage:get-receipt receipt-id)
