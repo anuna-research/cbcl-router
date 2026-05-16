@@ -109,9 +109,16 @@
    ;; Meta requests (teach/query/subscribe) are content-idempotent at
    ;; the protocol layer (teach is content-addressed; query is read-
    ;; only; subscribe is set-membership) and don't need HTTP dedup.
-   ;; Any Idempotency-Key on a meta request is silently ignored.
+   ;; Any Idempotency-Key on a meta request is ignored, but logged once
+   ;; at debug level so operators can see misuse from producer SDKs.
    (cond
      ((=:= (maps:get 'kind message 'undefined) 'meta-message)
+      (case idem
+        ('undefined 'ok)
+        (_
+         (logger:debug
+           "SPEC-011: idempotency key on meta request ignored: op=~p key=~p"
+           (list (maps:get 'operation message 'undefined) idem))))
       (tuple 'reply (handle-meta message bytes principal reply-to) state))
      ('true
       (case (check-idempotency idem principal)
@@ -196,15 +203,24 @@
             (_ 'null)))
          (_ 'null))))))
 
-;; dispatched_to: the cbcl-inflight ETS row carries agent-id at element 3
-;; for receipts currently in flight. Once a terminal arrives, that row is
-;; cleared (see clear-inflight-for/3). For terminal receipts the agent-id
-;; is unrecoverable from current storage — REQ-003 explicitly permits
-;; null when the receipt is "no longer in a dispatched state."
-(defun replay-dispatched-to (receipt-id _rows)
-  (case (ets:lookup 'cbcl-inflight receipt-id)
-    ((cons row _) (element 3 row))
-    (()           'null)))
+;; dispatched_to is now persisted on the ask row at append time
+;; (cbcl-storage:append-ask/7), so it survives terminal arrival. The
+;; ask row's element 7 carries it. For meta paths and capacity-
+;; exceeded paths (no agent dispatch), the field is 'undefined.
+;;
+;; Adversarial-review fix: previous version read from cbcl-inflight,
+;; which gets cleared on terminal — terminal-state replays returned
+;; null for dispatched_to even when the receipt was definitely
+;; dispatched. REQ-003 case 1 forbids that. Now we read from the
+;; persisted row.
+(defun replay-dispatched-to (_receipt-id rows)
+  (case (find-ask-row rows)
+    ('none 'null)
+    (ask-row
+     (case (catch (element 7 ask-row))
+       ((tuple 'EXIT _) 'null)               ;; defensive — schema drift
+       ('undefined      'null)
+       (agent-id        agent-id)))))
 
 ;; status is the lifecycle stage inferred from row kinds:
 ;;   - rows contains only ask        → "pending"
@@ -457,8 +473,12 @@
     ;; conflict here and we retry the dedup via the same check.
     (case (try-claim idem receipt-id principal)
       ('ok
+       ;; Persist dispatched_to on the ask row so it survives terminal
+       ;; arrival (which clears the cbcl-inflight row). Required for
+       ;; REQ-003 case 1: replays of completed receipts must surface the
+       ;; handling agent.
        (cbcl-storage:append-ask receipt-id seq message bytes principal
-                                 idem)
+                                 idem agent-id)
        (ets:insert 'cbcl-inflight
          (tuple receipt-id capability agent-id agent-pid
                 (erlang:monotonic_time)))
@@ -478,13 +498,27 @@
        ;; the existing one.
        (tuple 'reply (build-replay-reply existing-receipt-id) state))
       ('conflict
-       (tuple 'reply (tuple 'error 'idempotency-conflict) state)))))
+       (tuple 'reply (tuple 'error 'idempotency-conflict) state))
+      ('claim-retry-exhausted
+       (tuple 'reply (tuple 'error 'claim-retry-exhausted) state)))))
 
-;; Atomic claim helper: undefined keys always succeed. Non-undefined
-;; keys go through cbcl-storage:claim-idempotency-key/3, which uses
-;; ets:insert_new under the hood. Principal normalisation via
-;; principal->id ensures map-vs-binary parity between auth (map) and
-;; tests (binary).
+;; Atomic claim helper called inside record-and-send. Undefined keys
+;; always succeed. Non-undefined keys go through
+;; cbcl-storage:claim-idempotency-key/3, which uses ets:insert_new
+;; under the hood.
+;;
+;; Under the current single-dispatcher architecture, all submissions
+;; reach this function via handle_call, which is serialised. The
+;; (tuple 'replay …) and 'conflict branches here are therefore
+;; reachable only via:
+;;   (a) claim-retry-exhausted from a future retention-pressure path,
+;;       which we translate to its own atom so ingress can return 503
+;;       rather than 409; and
+;;   (b) future architectures with multiple dispatcher shards or
+;;       external claimers (none today).
+;;
+;; Principal normalisation via principal->id ensures map-vs-binary
+;; parity between auth (map) and tests (binary).
 (defun try-claim
   (('undefined _receipt-id _principal) 'ok)
   ((key receipt-id principal)
@@ -496,10 +530,15 @@
         (tuple 'replay existing-receipt-id)
         'conflict))
      ((tuple 'error 'claim-retry-exhausted)
-      ;; The storage layer gave up after bounded retries on a deleted-
-      ;; row race. Surface as conflict-shaped failure to avoid double-
-      ;; dispatching; the producer's retry policy will catch the 5xx.
-      'conflict))))
+      ;; Storage gave up after bounded retries on a deleted-row race.
+      ;; Distinct from cross-principal collision: this is a transient
+      ;; storage condition, not an authorization issue. The ingress
+      ;; handler maps it to 503 (Retry-After) rather than 409 — see
+      ;; cbcl-ingress-handler. Adversarial-review fix: never surface a
+      ;; storage race as an idempotency-conflict; that would mislead
+      ;; the producer's debugger AND tell them a key is "taken" when
+      ;; it isn't.
+      'claim-retry-exhausted))))
 
 ;; SPEC-011 v0.2.0: claim-and-append helper removed. Meta paths skip
 ;; idempotency entirely; ask paths claim inside record-and-send.

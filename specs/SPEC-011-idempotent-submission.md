@@ -354,7 +354,7 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 - 256-byte ASCII string
 - String containing a control character (e.g., `\x01`)
 - String containing whitespace (`"foo bar"`)
-- String containing non-ASCII bytes (`"café"` — UTF-8 encoding includes 0x83)
+- String containing non-ASCII bytes (`"café"` — UTF-8 encoding includes 0xC3 0xA9, both above the 0x7E ceiling)
 
 **Negative-output:** Verify no receipt row was created for any of the rejected requests.
 
@@ -503,7 +503,7 @@ The implementation work is small enough to ship as a single change set:
 1. **Add the schema fields.** Extend the receipt-storage module (`cbcl-storage.lfe`) to accept and persist `idempotency_key` and `originating_principal` alongside the existing receipt fields. Maintain an in-process ETS-backed unique-index table keyed by `idempotency_key`.
 2. **Add the lookup path in the dispatcher.** Before persisting a new receipt, query the index. On hit, branch into the same-principal-replay or cross-principal-collision path per REQ-003.
 3. **Wire the header through ingress.** `cbcl-ingress-handler.lfe` already extracts the header (line 39); validate it per REQ-001 and pass to the dispatcher's `submit/4`.
-4. **Update the response shape.** Add `idempotent_replay`, `Location`, and `Cache-Control` to the 202 path; add the 409 path with the documented problem-json body.
+4. **Update the response shape.** Add `idempotent_replay`, `status`, and `Location` to the 202 path; add the 409 path with the documented problem-json body. NO long-cache `Cache-Control` under V1 (NFR-002 v0.2.0).
 5. **Update the documentation in [[docs/HTTP-API]].**
 6. **Tests.** TEST-001 through TEST-008 as specified, plus property-based concurrency testing (TEST-003) to verify the index's atomicity guarantee.
 

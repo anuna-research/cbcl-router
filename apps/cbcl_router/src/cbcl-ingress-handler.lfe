@@ -78,6 +78,14 @@
           ;; intentionally minimal — no receipt-id, no principal, no state.
           ;; See TEST-006 for the byte-exact disclosure invariant.
           (respond-idempotency-conflict req state))
+         ((tuple 'error 'claim-retry-exhausted)
+          ;; Transient storage race (deleted-row pressure under future
+          ;; retention policies). Distinct from cross-principal 409 —
+          ;; the producer should retry. Adversarial-review fix; today
+          ;; unreachable (nothing deletes from the index), but the
+          ;; mapping must exist before any retention work ships.
+          (respond-problem 503 #"claim-retry-exhausted"
+                           'transient-storage-race req state))
          ((tuple 'error reason)
           (respond-problem 500 #"internal" reason req state)))))
     ((tuple 'error 'invalid-idempotency-key)

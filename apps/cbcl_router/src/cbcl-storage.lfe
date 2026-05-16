@@ -6,11 +6,20 @@
 ;;;; with cbcl-router Rust).
 ;;;;
 ;;;; Receipt-log table shape:
-;;;;   {(receipt_id, seq), kind, bytes, timestamp, principal, idempotency_key}
+;;;;   {(receipt_id, seq), kind, bytes, timestamp, principal,
+;;;;    idempotency_key, dispatched_to}
 ;;;; kind ∈ {ask, tell, reply, error}
-;;;; idempotency_key is 'undefined for rows submitted without the header
-;;;; or for rows other than the initial ask (tells, terminals don't carry
-;;;; producer-side idempotency).
+;;;;
+;;;; - idempotency_key is 'undefined for rows submitted without the
+;;;;   header or for rows other than the initial ask (tells, terminals
+;;;;   don't carry producer-side idempotency).
+;;;; - dispatched_to is the agent-id that the dispatcher assigned this
+;;;;   receipt to (set on the ask row only). It is 'undefined for meta
+;;;;   paths (synthetic reply, no agent dispatch) and for rows other
+;;;;   than the initial ask. It SURVIVES terminal — the cbcl-inflight
+;;;;   ETS table is cleared on terminal, but this field persists, so
+;;;;   idempotent replays of completed receipts can report which agent
+;;;;   handled the work (SPEC-011 REQ-003 case 1).
 ;;;;
 ;;;; Idempotency-index table shape (SPEC-011):
 ;;;;   {idempotency_key, receipt_id, principal}
@@ -25,6 +34,7 @@
     (start_link 0)
     (append-ask 5)
     (append-ask 6)
+    (append-ask 7)
     (append-tell 2)
     (append-terminal 3)
     (get-receipt 1)
@@ -48,27 +58,37 @@
 (defun start_link ()
   (gen_server:start_link (tuple 'local 'cbcl-storage) (MODULE) '() '()))
 
-;; append-ask/5 preserves the pre-SPEC-011 signature (no idempotency key).
-;; New callers should use /6.
+;; append-ask/5 preserves the pre-SPEC-011 signature (no idempotency key,
+;; no dispatched-to). New callers should use /7.
 (defun append-ask (receipt-id seq message bytes principal)
-  (append-ask receipt-id seq message bytes principal 'undefined))
+  (append-ask receipt-id seq message bytes principal 'undefined 'undefined))
 
+;; append-ask/6 kept for partial migrations that wanted to thread
+;; idempotency-key but not dispatched-to. Defaults dispatched-to to
+;; 'undefined.
 (defun append-ask (receipt-id seq message bytes principal idempotency-key)
+  (append-ask receipt-id seq message bytes principal
+               idempotency-key 'undefined))
+
+;; append-ask/7 is the canonical entry point. dispatched-to is the
+;; agent-id the dispatcher chose; 'undefined for meta paths.
+(defun append-ask (receipt-id seq message bytes principal
+                   idempotency-key dispatched-to)
   (gen_server:cast 'cbcl-storage
     (tuple 'append receipt-id seq 'ask message bytes principal
-           idempotency-key)))
+           idempotency-key dispatched-to)))
 
 (defun append-tell (message bytes)
   (let ((receipt-id (extract-receipt-id message)))
     (gen_server:cast 'cbcl-storage
       (tuple 'append receipt-id 'auto 'tell message bytes 'undefined
-             'undefined))))
+             'undefined 'undefined))))
 
 (defun append-terminal (kind message bytes)
   (let ((receipt-id (extract-receipt-id message)))
     (gen_server:cast 'cbcl-storage
       (tuple 'append receipt-id 'auto kind message bytes 'undefined
-             'undefined))))
+             'undefined 'undefined))))
 
 (defun get-receipt (receipt-id)
   (gen_server:call 'cbcl-storage (tuple 'get receipt-id)))
@@ -141,19 +161,18 @@
 
 (defun handle_call
   (((tuple 'get receipt-id) _from state)
-   ;; The match pattern's arity grew by one column with SPEC-011's
-   ;; idempotency_key field. Older rows (impossible under fresh init but
-   ;; reserved for future migration) would not match a six-tuple pattern;
-   ;; this is correct under "lost on restart" current semantics.
+   ;; The match pattern's arity now reflects the receipt-row schema:
+   ;; {(receipt_id, seq), kind, bytes, timestamp, principal,
+   ;;  idempotency_key, dispatched_to}.
    (let ((rows (ets:match_object (TABLE)
-                 (tuple (tuple receipt-id '_) '_ '_ '_ '_ '_))))
+                 (tuple (tuple receipt-id '_) '_ '_ '_ '_ '_ '_))))
      (tuple 'reply (tuple 'ok rows) state)))
   ((_ _from state)
    (tuple 'reply (tuple 'error 'unknown) state)))
 
 (defun handle_cast
   (((tuple 'append receipt-id seq kind message bytes principal
-           idempotency-key)
+           idempotency-key dispatched-to)
     state0)
    (let* ((counters (maps:get 'next-seq state0 (map)))
           (actual-seq (case seq
@@ -166,7 +185,8 @@
               bytes
               (erlang:system_time 'microsecond)
               principal
-              idempotency-key))
+              idempotency-key
+              dispatched-to))
      (tuple 'noreply (maps:put 'next-seq new-counters state0))))
   ((_ state)
    (tuple 'noreply state)))

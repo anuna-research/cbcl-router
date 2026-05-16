@@ -53,16 +53,16 @@ Under V1, no long-cache `Cache-Control` header is emitted. The receipt log is in
 |---|---|---|
 | `receipt_id` | string | Format `rcp-<16 hex chars>` (8 random bytes hex-encoded). Durable identifier for the whole conversation. |
 | `seq` | integer | Sequence number of this row in the receipt log. Always `0` for the initial ask. |
-| `status` | string | `"pending"` on a freshly-accepted submission. On an idempotent replay (see below), the receipt's *current* state. |
-| `capability` | string | Derived `<dialect>:<verb>` the dispatcher matched on. |
-| `dispatched_to` | string | Agent-id that received the ask. |
+| `status` | string | The receipt's current state. One of `"dispatched"` (in flight with an agent), `"terminal"` (a reply or error has been written), or `"pending"` (received but no agent dispatched yet — reachable only via future capacity-pending paths; not produced under V1's synchronous-dispatch architecture). For meta requests (`teach`/`query`), status is `"terminal"` because the synthetic reply is written synchronously. |
+| `capability` | string | Derived `<dialect>:<verb>` the dispatcher matched on. `null` if the receipt is in a state where the capability cannot be authoritatively recovered. |
+| `dispatched_to` | string\|null | Agent-id that received the ask. `null` for meta requests (no agent dispatch) and for receipts never successfully dispatched. Survives transition to terminal state. |
 | `idempotent_replay` | boolean | `false` if the receipt was newly created by this request. `true` if the response is a same-principal retry against an existing receipt (see [Idempotent submission](#idempotent-submission)). |
 
 ```json
 {
   "receipt_id":         "rcp-76F1A2AA06581E8D",
   "seq":                0,
-  "status":             "pending",
+  "status":             "dispatched",
   "capability":         "elf:echo",
   "dispatched_to":      "echo-1",
   "idempotent_replay":  false

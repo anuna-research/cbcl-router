@@ -316,7 +316,7 @@
       (is-equal #"xy-x" (ok-dispatched-to r1))
       (case r2
         ((tuple 'error 'capacity-exceeded) 'ok)
-        ((tuple 'ok _ _ _ dispatched)
+        ((tuple 'ok _ _ _ dispatched _ _)
          (error (tuple 'affinity-leaked-cross-dialect dispatched)))))
     (exit pid-x 'normal)))
 
