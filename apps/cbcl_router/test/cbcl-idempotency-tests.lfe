@@ -440,6 +440,76 @@
 ;; claim-retry-exhausted maps to a distinct error atom
 ;; --------------------------------------------------------------------
 
+(deftest claim-and-receipt-are-atomic-no-orphan-window
+  ;; PR-review P1 regression: previously the dispatcher claimed the
+  ;; idempotency key via direct ets:insert_new and persisted the receipt
+  ;; row via gen_server:cast (async). Crash between produced an orphan
+  ;; index entry pointing at a non-existent receipt. The fix moves both
+  ;; writes inside cbcl-storage:claim-and-append-ask/7 (synchronous).
+  ;;
+  ;; The atomicity contract the test pins: if claim-and-append-ask
+  ;; returns {ok, claimed}, then BOTH the index entry AND the receipt
+  ;; row are queryable from the test process BEFORE this assertion runs.
+  ;; A regression that reverts to cast-based append would surface here
+  ;; as a get-receipt returning [] (the cast not yet processed) while
+  ;; lookup-idempotency-key already returns {ok, ...}.
+  (start-stack)
+  (clear-idempotency-index)
+  (let* ((receipt-id #"rcp-atomic-test")
+         (key        #"K-atomic")
+         (principal  #"alice")
+         (bytes      #"(lang test-d (ask @any \"go\"))")
+         (msg        (parse! bytes))
+         (result     (cbcl-storage:claim-and-append-ask
+                       receipt-id 0 msg bytes principal key
+                       (SINK-AGENT-ID))))
+    (is-equal (tuple 'ok 'claimed) result)
+    ;; The receipt row MUST be present immediately. No race window.
+    (case (cbcl-storage:get-receipt receipt-id)
+      ((tuple 'ok rows)
+       (is (=/= 0 (length rows)))
+       ;; And it's the ask row, with the right idempotency_key and
+       ;; dispatched_to fields populated.
+       (case (lists:keyfind 'ask 2 rows)
+         ('false (error 'no-ask-row))
+         (ask-row
+          (is-equal key            (element 6 ask-row))
+          (is-equal (SINK-AGENT-ID) (element 7 ask-row)))))
+      (other (error (tuple 'no-rows-after-claim other))))
+    ;; And the index entry MUST be present, pointing at the receipt.
+    (case (cbcl-storage:lookup-idempotency-key key)
+      ((tuple 'ok stored-receipt _principal)
+       (is-equal receipt-id stored-receipt))
+      (other (error (tuple 'no-claim-after-call other))))))
+
+(deftest claim-conflict-does-not-insert-receipt
+  ;; The cross-principal collision path MUST NOT persist a receipt row
+  ;; (REQ-003 case 2 post-condition: "no new receipt row was created").
+  ;; This pins the property at the storage layer: when claim-and-append
+  ;; returns {conflict, ...}, the receipt-log row for receipt-id is
+  ;; absent.
+  (start-stack)
+  (clear-idempotency-index)
+  (let* ((key       #"K-conflict-no-row")
+         (bytes     #"(lang test-d (ask @any \"go\"))")
+         (msg       (parse! bytes))
+         (alice-rcp #"rcp-alice-conflict")
+         (bob-rcp   #"rcp-bob-conflict"))
+    ;; Alice claims first.
+    (is-equal (tuple 'ok 'claimed)
+              (cbcl-storage:claim-and-append-ask
+                alice-rcp 0 msg bytes #"alice" key (SINK-AGENT-ID)))
+    ;; Bob's attempt with the same key.
+    (case (cbcl-storage:claim-and-append-ask
+            bob-rcp 0 msg bytes #"bob" key (SINK-AGENT-ID))
+      ((tuple 'conflict r p)
+       (is-equal alice-rcp r)
+       (is-equal #"alice"  p))
+      (other (error (tuple 'expected-conflict other))))
+    ;; Bob's receipt-id MUST NOT be present in storage.
+    (is-equal (tuple 'ok '())
+              (cbcl-storage:get-receipt bob-rcp))))
+
 (deftest claim-retry-exhausted-storage-atom
   ;; The storage layer's /4 entry exposes the retry-bound. The budget
   ;; guard runs first (the function-clause for attempts=0), short-

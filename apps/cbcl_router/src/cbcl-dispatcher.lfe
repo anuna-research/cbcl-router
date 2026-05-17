@@ -492,18 +492,25 @@
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability (join-capability dialect verb)))
-    ;; SPEC-011: claim the idempotency key atomically with receipt-id
-    ;; generation. If the race-window check above (check-idempotency in
-    ;; handle_call) missed a concurrent claimer, ets:insert_new returns
-    ;; conflict here and we retry the dedup via the same check.
-    (case (try-claim idem receipt-id principal)
-      ('ok
-       ;; Persist dispatched_to on the ask row so it survives terminal
-       ;; arrival (which clears the cbcl-inflight row). Required for
-       ;; REQ-003 case 1: replays of completed receipts must surface the
-       ;; handling agent.
-       (cbcl-storage:append-ask receipt-id seq message bytes principal
-                                 idem agent-id)
+    ;; PR-review P1 fix: claim + receipt-row insert are now ONE
+    ;; synchronous call into the storage gen_server. Previously the
+    ;; claim was a direct ets:insert_new from this process and the
+    ;; receipt row went via gen_server:cast — leaving a defect window
+    ;; in which dispatcher crash mid-sequence orphaned an index entry
+    ;; pointing at a non-existent receipt. cbcl-storage:claim-and-
+    ;; append-ask runs both writes inside the storage gen_server, so
+    ;; either both land or neither does (storage death drops both
+    ;; tables together).
+    ;; Normalise principal to its binary id at the storage boundary so
+    ;; the index entry stores a canonical owner identity. Without this,
+    ;; the principal-map (from cbcl-auth's authenticate) is stored
+    ;; verbatim and the subsequent equality check below compares a map
+    ;; against a binary, producing spurious "cross-principal conflict"
+    ;; results on legitimate same-principal retries.
+    (case (cbcl-storage:claim-and-append-ask
+            receipt-id seq message bytes (principal->idem-id principal)
+            idem agent-id)
+      ((tuple 'ok 'claimed)
        (ets:insert 'cbcl-inflight
          (tuple receipt-id capability agent-id agent-pid
                 (erlang:monotonic_time)))
@@ -517,56 +524,25 @@
               (tuple 'ok receipt-id seq capability agent-id 'false
                      #"dispatched")
               state))
-      ((tuple 'replay existing-receipt-id)
-       ;; Lost the claim race to a concurrent same-principal submission.
-       ;; Drop our generated receipt-id (it was never stored) and surface
-       ;; the existing one.
-       (tuple 'reply (build-replay-reply existing-receipt-id) state))
-      ('conflict
-       (tuple 'reply (tuple 'error 'idempotency-conflict) state))
-      ('claim-retry-exhausted
+      ((tuple 'conflict existing-receipt-id existing-principal-id)
+       ;; Storage observed a competing claim. Owner identity decides
+       ;; replay (same principal) vs. cross-principal conflict.
+       (if (=:= existing-principal-id (principal->idem-id principal))
+         (tuple 'reply (build-replay-reply existing-receipt-id) state)
+         (tuple 'reply (tuple 'error 'idempotency-conflict) state)))
+      ((tuple 'error 'claim-retry-exhausted)
        (tuple 'reply (tuple 'error 'claim-retry-exhausted) state)))))
 
-;; Atomic claim helper called inside record-and-send. Undefined keys
-;; always succeed. Non-undefined keys go through
-;; cbcl-storage:claim-idempotency-key/3, which uses ets:insert_new
-;; under the hood.
+;; PR-review P1 fix: the `try-claim` helper has been folded into
+;; cbcl-storage:claim-and-append-ask/7, which executes both the
+;; idempotency-index insert and the receipt-row insert inside the
+;; storage gen_server. This removes the orphan-claim defect window
+;; that existed when the two writes ran in separate processes (claim
+;; in dispatcher via direct ETS, receipt via async cast to storage).
 ;;
-;; Under the current single-dispatcher architecture, all submissions
-;; reach this function via handle_call, which is serialised. The
-;; (tuple 'replay …) and 'conflict branches here are therefore
-;; reachable only via:
-;;   (a) claim-retry-exhausted from a future retention-pressure path,
-;;       which we translate to its own atom so ingress can return 503
-;;       rather than 409; and
-;;   (b) future architectures with multiple dispatcher shards or
-;;       external claimers (none today).
-;;
-;; Principal normalisation via principal->id ensures map-vs-binary
-;; parity between auth (map) and tests (binary).
-(defun try-claim
-  (('undefined _receipt-id _principal) 'ok)
-  ((key receipt-id principal)
-   (case (cbcl-storage:claim-idempotency-key key receipt-id
-                                              (principal->idem-id principal))
-     ((tuple 'ok 'claimed) 'ok)
-     ((tuple 'conflict existing-receipt-id existing-principal-id)
-      (if (=:= existing-principal-id (principal->idem-id principal))
-        (tuple 'replay existing-receipt-id)
-        'conflict))
-     ((tuple 'error 'claim-retry-exhausted)
-      ;; Storage gave up after bounded retries on a deleted-row race.
-      ;; Distinct from cross-principal collision: this is a transient
-      ;; storage condition, not an authorization issue. The ingress
-      ;; handler maps it to 503 (Retry-After) rather than 409 — see
-      ;; cbcl-ingress-handler. Adversarial-review fix: never surface a
-      ;; storage race as an idempotency-conflict; that would mislead
-      ;; the producer's debugger AND tell them a key is "taken" when
-      ;; it isn't.
-      'claim-retry-exhausted))))
-
-;; SPEC-011 v0.2.0: claim-and-append helper removed. Meta paths skip
-;; idempotency entirely; ask paths claim inside record-and-send.
+;; The dispatcher's top-of-handler `check-idempotency` is still used
+;; for the fast-path replay decision before generating a receipt-id;
+;; the storage-level claim is the authoritative arbiter.
 
 ;; --------------------------------------------------------------------
 ;; reply synthesis

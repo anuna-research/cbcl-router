@@ -44,7 +44,18 @@
     ;; Direct calls to /4 with `attempts=0` are useful for exhaustion
     ;; tests; nothing else should pass attempts directly.
     (claim-idempotency-key 4)
-    (lookup-idempotency-key 1))
+    (lookup-idempotency-key 1)
+    ;; SPEC-011: atomic claim+append. The async cast variants of
+    ;; append-ask combined with direct ETS access to the idempotency
+    ;; index produce an orphan-claim window (claim succeeds, then
+    ;; dispatcher crashes before the cast lands → index has an entry
+    ;; pointing to a receipt the storage process never wrote). This
+    ;; synchronous variant performs both writes inside the storage
+    ;; gen_server, so they share lifecycle: storage crash drops both
+    ;; tables together (clean state); dispatcher crash mid-call cannot
+    ;; partially apply the writes because they're already finalised by
+    ;; the time the dispatcher's gen_server:call returns.
+    (claim-and-append-ask 7))
   (export
     (init 1)
     (handle_call 3)
@@ -148,6 +159,36 @@
     (()           (tuple 'error 'not-found))
     ((cons row _) (tuple 'ok (element 2 row) (element 3 row)))))
 
+;; SPEC-011 atomic claim+receipt-insert. Performs both writes inside
+;; the storage gen_server (synchronous gen_server:call) so that:
+;;
+;;   - On idempotent-key=undefined: equivalent to plain append-ask
+;;     (the claim step is skipped; row is inserted; reply is `{ok, claimed}`).
+;;   - On key claim success: both the idempotency-index entry AND the
+;;     receipt row are persisted before the call returns. There is no
+;;     window in which a producer retry could observe a claim pointing
+;;     at a receipt the storage process never wrote.
+;;   - On key claim failure with same/other principal: returns
+;;     {conflict, ExistingReceiptId, ExistingPrincipal} WITHOUT writing
+;;     a receipt row. The dispatcher's wrapper translates this into
+;;     replay or cross-principal-conflict.
+;;   - On bounded-retry exhaustion: returns {error, claim-retry-exhausted}
+;;     WITHOUT writing a receipt row.
+;;
+;; Why synchronous: the previous cast-based append-ask combined with
+;; ets:insert_new from the dispatcher process produced a defect window
+;; (P1 finding from PR review): dispatcher crash between claim and
+;; cast-processed left an orphan index entry pointing to a non-existent
+;; receipt. The replay path then returned a phantom receipt with null
+;; capability/dispatched_to and status="pending", never dispatching the
+;; work. Pulling both writes into one storage call eliminates that
+;; window — both ETS tables share the storage process's lifecycle.
+(defun claim-and-append-ask (receipt-id seq message bytes principal
+                              idempotency-key dispatched-to)
+  (gen_server:call 'cbcl-storage
+    (tuple 'claim-and-append receipt-id seq message bytes principal
+           idempotency-key dispatched-to)))
+
 ;; --------------------------------------------------------------------
 ;; gen_server callbacks
 ;; --------------------------------------------------------------------
@@ -181,8 +222,67 @@
    (let ((rows (ets:match_object (TABLE)
                  (tuple (tuple receipt-id '_) '_ '_ '_ '_ '_ '_))))
      (tuple 'reply (tuple 'ok rows) state)))
+  (((tuple 'claim-and-append receipt-id seq message bytes principal
+           idempotency-key dispatched-to)
+    _from state0)
+   ;; SPEC-011: atomic claim + receipt-row insert. The pair runs inside
+   ;; the storage gen_server, so both ETS writes either complete or
+   ;; share the gen_server's death (the tables die with it; on restart
+   ;; both are recreated empty — no orphan state).
+   ;;
+   ;; Key-claim semantics:
+   ;;   undefined          → skip claim; always insert the row
+   ;;   bound to nothing   → claim succeeds; insert the row
+   ;;   bound to (R, P)    → return {conflict, R, P}; DO NOT insert
+   ;;   retry exhausted    → return {error, claim-retry-exhausted}; DO NOT insert
+   (case (try-claim-in-handler idempotency-key receipt-id principal)
+     ('ok
+      (insert-receipt-row receipt-id seq message bytes principal
+                          idempotency-key dispatched-to)
+      (let ((new-state (advance-seq-counter receipt-id seq state0)))
+        (tuple 'reply (tuple 'ok 'claimed) new-state)))
+     ((tuple 'conflict existing-receipt existing-principal)
+      (tuple 'reply
+             (tuple 'conflict existing-receipt existing-principal)
+             state0))
+     ((tuple 'error 'claim-retry-exhausted)
+      (tuple 'reply (tuple 'error 'claim-retry-exhausted) state0))))
   ((_ _from state)
    (tuple 'reply (tuple 'error 'unknown) state)))
+
+;; Helper for the synchronous claim-and-append path. Mirrors the public
+;; claim-idempotency-key/3 + /4 semantics but stays inside the storage
+;; process. 'undefined keys short-circuit to ok without touching ETS.
+(defun try-claim-in-handler
+  (('undefined _receipt-id _principal) 'ok)
+  ((key receipt-id principal)
+   (case (claim-idempotency-key key receipt-id principal)
+     ((tuple 'ok 'claimed)              'ok)
+     ((tuple 'conflict r p)             (tuple 'conflict r p))
+     ((tuple 'error 'claim-retry-exhausted)
+      (tuple 'error 'claim-retry-exhausted)))))
+
+;; Pure ETS insert + timestamp. Used by claim-and-append's success path;
+;; mirrors what handle_cast's 'append clause does for cast callers.
+(defun insert-receipt-row (receipt-id seq message bytes principal
+                            idempotency-key dispatched-to)
+  (ets:insert (TABLE)
+    (tuple (tuple receipt-id seq)
+           'ask
+           bytes
+           (erlang:system_time 'microsecond)
+           principal
+           idempotency-key
+           dispatched-to))
+  ;; Suppress unused-variable warning for message; the cast handler
+  ;; doesn't use it either — the canonical bytes are the persisted form.
+  message
+  'ok)
+
+(defun advance-seq-counter (receipt-id seq state0)
+  (let* ((counters (maps:get 'next-seq state0 (map)))
+         (next     (+ seq 1)))
+    (maps:put 'next-seq (maps:put receipt-id next counters) state0)))
 
 (defun handle_cast
   (((tuple 'append receipt-id seq kind message bytes principal
