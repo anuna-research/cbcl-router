@@ -20,12 +20,15 @@
   (author "agent:hugo")
   (description
     "Wire the Idempotency-Key HTTP header (currently read and discarded at "
-    "cbcl-ingress-handler.lfe:39) into a working dedup path. Adds two fields "
-    "to receipt rows (idempotency_key, originating_principal), an ETS unique-"
-    "index sidecar, lookup-before-insert in the dispatcher, header validation "
-    "at ingress, and a revised 202 response shape with idempotent_replay flag, "
-    "Location header, and Cache-Control hint. Same-principal retries collapse "
-    "to the existing receipt; cross-principal collisions return 409 with no "
+    "cbcl-ingress-handler.lfe:39) into a working dedup path. Adds three "
+    "fields to receipt rows (idempotency_key, originating_principal, "
+    "dispatched_to), an ETS unique-index sidecar, lookup-before-insert in "
+    "the dispatcher, header validation at ingress, and a revised 202 "
+    "response shape with idempotent_replay flag, Location header, and a "
+    "real status string. No long-cache Cache-Control under V1 (NFR-002 "
+    "v0.2.0; reintroduced post-SPEC-041 durable storage). Same-principal "
+    "retries collapse to the existing receipt with the receipt's actual "
+    "current state; cross-principal collisions return 409 with no "
     "information leak."))
 
 ;; ----------------------------------------------------------------------------

@@ -316,12 +316,13 @@ Idempotency-key lookup SHALL add no more than 5 milliseconds (95th percentile) t
 
 ### CON-002: Receipt row schema extension
 
-The existing receipt row gains two fields (in addition to those already present):
+The existing receipt row gains three fields (in addition to those already present):
 
 | Field | Type | Notes |
 |-------|------|-------|
 | `idempotency_key` | binary, nullable | Producer-supplied token; unique-indexed when non-null |
 | `originating_principal` | binary | Already present in the auth flow as the resolved principal id; this spec promotes it to a stable field on the receipt row |
+| `dispatched_to` | binary, nullable | Agent-id the dispatcher chose at append time. Set on the ask row only. Required to survive transition to terminal state (the in-memory `cbcl-inflight` ETS table is cleared on terminal, so replays of completed receipts cannot recover the handling agent from it; the receipt row is the durable source). NULL for meta paths (no agent dispatch) and for capacity-exceeded paths (no agent matched). |
 
 The implementation SHALL add a unique index over `idempotency_key WHERE idempotency_key IS NOT NULL` to enable the REQ-003 lookup.
 
@@ -329,7 +330,7 @@ For the ETS-backed receipt log (current implementation), the index is a separate
 
 **Implements:** [[#REQ-002]], [[#REQ-005]]
 
-**Verified by:** [[#TEST-003]], [[#TEST-004]]
+**Verified by:** [[#TEST-003]], [[#TEST-004]], [[#TEST-009]]
 
 ---
 

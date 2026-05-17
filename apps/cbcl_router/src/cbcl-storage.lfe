@@ -39,6 +39,11 @@
     (append-terminal 3)
     (get-receipt 1)
     (claim-idempotency-key 3)
+    ;; /4 is exported for test-only access to the bounded-retry path.
+    ;; Production code MUST call /3, which seeds the retry budget at 3.
+    ;; Direct calls to /4 with `attempts=0` are useful for exhaustion
+    ;; tests; nothing else should pass attempts directly.
+    (claim-idempotency-key 4)
     (lookup-idempotency-key 1))
   (export
     (init 1)
@@ -58,14 +63,18 @@
 (defun start_link ()
   (gen_server:start_link (tuple 'local 'cbcl-storage) (MODULE) '() '()))
 
-;; append-ask/5 preserves the pre-SPEC-011 signature (no idempotency key,
-;; no dispatched-to). New callers should use /7.
+;; append-ask/5 preserves the pre-SPEC-011 signature for any back-compat
+;; callsite that hasn't migrated. Currently no callers in src/test, but
+;; left exported because removing the export is a breaking change to
+;; downstream consumers (cbcl-rs producer SDK, etc.) we can't audit
+;; from here.
 (defun append-ask (receipt-id seq message bytes principal)
   (append-ask receipt-id seq message bytes principal 'undefined 'undefined))
 
-;; append-ask/6 kept for partial migrations that wanted to thread
-;; idempotency-key but not dispatched-to. Defaults dispatched-to to
-;; 'undefined.
+;; append-ask/6 kept for callers that thread idempotency-key but not
+;; dispatched-to (currently the meta paths in cbcl-dispatcher, which
+;; pass 'undefined for the idempotency key by design — meta requests
+;; bypass dedup per SPEC-011 v0.2.0 #Scope).
 (defun append-ask (receipt-id seq message bytes principal idempotency-key)
   (append-ask receipt-id seq message bytes principal
                idempotency-key 'undefined))
@@ -144,6 +153,11 @@
 ;; --------------------------------------------------------------------
 
 (defun init (_args)
+  ;; `ordered_set` is load-bearing: cbcl-dispatcher's replay-status and
+  ;; replay-capability assume ets:match_object returns rows in key-order
+  ;; (i.e., by (receipt_id, seq) ascending) so find-ask-row reliably
+  ;; returns row 0 first. Changing this to a different backing requires
+  ;; updating those scanners or pre-sorting their inputs.
   (ets:new (TABLE)
     (list 'ordered_set 'protected 'named_table
           (tuple 'keypos 1)))

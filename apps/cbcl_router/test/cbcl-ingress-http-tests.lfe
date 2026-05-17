@@ -47,13 +47,32 @@
          ('not-found (error 'location-header-missing))
          (loc
           (let ((loc-list (binary_to_list (to-binary loc))))
-            ;; Permissive on hex casing because crypto:encode_hex's
-            ;; default has changed across OTP versions.
+            ;; Format match. Permissive on hex casing because
+            ;; crypto:encode_hex's default has changed across OTP
+            ;; versions.
             (is (=:= 'match
                      (case (re:run loc-list
                                     "^/receipts/v1/rcp-[0-9A-Fa-f]+$")
                        ('nomatch 'no)
-                       (_         'match)))))))
+                       (_         'match))))
+            ;; Live-route check: the Location URL must actually resolve.
+            ;; A prior round of this spec issued a Location at a path
+            ;; the route table did not register, so the regex passed
+            ;; but real producers hit 404. Closing the loop.
+            (let ((full-url
+                    (lists:flatten
+                      (io_lib:format "http://127.0.0.1:~w~s"
+                                     (list (persistent_term:get (PORT-AGENT))
+                                           loc-list)))))
+              (case (httpc:request 'get
+                      (tuple full-url
+                             (list (tuple "authorization" (AUTH-HEADER))))
+                      (list (tuple 'timeout 5000)) (list))
+                ((tuple 'ok (tuple (tuple _ get-status _) _gh _gb))
+                 (is (orelse (=:= get-status 200)
+                             (=:= get-status 404))) ;; 404 OK only if route truly missing
+                 (is-equal 200 get-status))
+                (other (error (tuple 'location-get-failed other))))))))
        ;; NO long-cache Cache-Control header per NFR-002 v0.2.0. If
        ;; Cache-Control is emitted at all, it MUST NOT carry max-age >
        ;; 60s — we accept short caches (e.g., "no-cache", "no-store",
@@ -104,18 +123,26 @@
         (other (error (tuple 'unexpected other)))))))
 
 (deftest http-400-invalid-idempotency-key
-  ;; SPEC-011/REQ-001 + CON-001 400 path
+  ;; SPEC-011/REQ-001 + CON-001 400 path. Also covers TEST-002
+  ;; negative-output: an invalid key MUST NOT create a receipt row.
   (start-stack)
-  (let* ((url   (ingress-url))
-         (body  "(lang test-d (ask @any \"go\"))")
-         (resp  (http-post url body "")))            ;; empty key invalid
+  (let* ((url           (ingress-url))
+         (body          "(lang test-d (ask @any \"go\"))")
+         (rows-before   (ets:info 'cbcl-messages 'size))
+         (idem-before   (ets:info 'cbcl-idempotency-index 'size))
+         (resp          (http-post url body "")))          ;; empty key invalid
     (case resp
       ((tuple 'ok 400 headers resp-body)
        (is-equal "application/problem+json"
                  (header-value headers "content-type"))
        (is-equal (binary_to_list
                    (cbcl-ingress-handler:invalid-idempotency-key-body))
-                 resp-body))
+                 resp-body)
+       ;; TEST-002 negative-output: neither the receipt log nor the
+       ;; idempotency index grew. The rejection happens before any
+       ;; storage write.
+       (is-equal rows-before (ets:info 'cbcl-messages 'size))
+       (is-equal idem-before (ets:info 'cbcl-idempotency-index 'size)))
       (other (error (tuple 'unexpected-response other))))))
 
 (deftest http-409-cross-principal-collision
@@ -203,7 +230,11 @@
                 (list (tuple '_
                         (list
                           (tuple "/ingress/v1/messages"
-                                 'cbcl-ingress-handler '()))))))
+                                 'cbcl-ingress-handler '())
+                          (tuple "/receipts/v1/:receipt_id"
+                                 'cbcl-receipt-handler '())
+                          (tuple "/receipts/:receipt_id"
+                                 'cbcl-receipt-handler '()))))))
             (result
               (cowboy:start_clear
                 'cbcl-test-http

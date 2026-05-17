@@ -27,6 +27,12 @@
                                      'cbcl-ingress-handler '())
                               (tuple "/agent/v1"
                                      'cbcl-agent-ws '())
+                              ;; SPEC-011/REQ-004 mandates Location: /receipts/v1/<id>
+                              ;; on every 202; the route MUST match. The unversioned
+                              ;; alias is kept for back-compat with older clients
+                              ;; that learned the URL from the pre-SPEC-011 docs.
+                              (tuple "/receipts/v1/:receipt_id"
+                                     'cbcl-receipt-handler '())
                               (tuple "/receipts/:receipt_id"
                                      'cbcl-receipt-handler '())
                               (tuple "/auth/v1/challenge"

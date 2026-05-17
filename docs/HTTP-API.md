@@ -5,7 +5,7 @@ Reference for the public endpoints exposed by `cbcl-router`. The auth and admin 
 | Endpoint | Method | Handler |
 |---|---|---|
 | `/ingress/v1/messages` | `POST` | `cbcl-ingress-handler.lfe` |
-| `/receipts/:receipt_id` | `GET` | `cbcl-receipt-handler.lfe` |
+| `/receipts/v1/:receipt_id` | `GET` | `cbcl-receipt-handler.lfe` (with `/receipts/:receipt_id` alias for back-compat) |
 | `/agent/v1` | `GET` (WebSocket upgrade) | `cbcl-agent-ws.lfe` |
 | `/healthz` | `GET` | `cbcl-health-handler.lfe` |
 | `/readyz` | `GET` | `cbcl-health-handler.lfe` |
@@ -86,6 +86,7 @@ The reply is asynchronous — poll `GET /receipts/:receipt_id` to retrieve it.
 | 409 | `idempotency-key-conflict` | `Idempotency-Key` already used by a *different* principal. The response body is intentionally minimal — `{type, status, title}` only — and does not disclose any information about the existing receipt. |
 | 429 | `capacity-exceeded` | No agent advertising the requested dialect has spare capacity |
 | 500 | `internal` | Unexpected dispatcher / storage error |
+| 503 | `claim-retry-exhausted` | Transient idempotency-claim retry exhausted (reserved for future retention-pressure paths; unreachable under V1's no-eviction storage). Retry with backoff. |
 
 ### Idempotent submission
 

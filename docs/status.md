@@ -1,6 +1,6 @@
 # Status
 
-Working substrate. The router parses, dispatches, distributes dialects, stays up under supervision, and dedupes producer retries via the standard Idempotency-Key header (SPEC-011). The SPEC-011 work added 30 new tests verified locally (26 idempotency + 4 HTTP wire); the pre-existing parser, dispatcher, and dialect-distribution suites all stay green (51 tests passing in the SPEC-011-touched modules). The full ~230-test run including the crypto/auth-shell suites is gated on a working `enacl` NIF build, which has a pre-existing OTP compatibility issue tracked separately.
+Working substrate. The router parses, dispatches, distributes dialects, stays up under supervision, and dedupes producer retries via the standard Idempotency-Key header (SPEC-011). The SPEC-011 work added 35 new tests verified locally (31 idempotency + 4 HTTP wire); the pre-existing parser, dispatcher, and dialect-distribution suites all stay green (~55 tests passing in the SPEC-011-touched modules). The full ~230-test run including the crypto/auth-shell suites is gated on a working `enacl` NIF build, which has a pre-existing OTP compatibility issue tracked separately.
 
 ## Implemented
 

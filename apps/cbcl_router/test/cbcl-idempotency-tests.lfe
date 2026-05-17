@@ -440,34 +440,44 @@
 ;; claim-retry-exhausted maps to a distinct error atom
 ;; --------------------------------------------------------------------
 
-(deftest claim-retry-exhausted-is-distinct-from-conflict
-  ;; Adversarial-review S3: the storage layer's bounded-retry exhaustion
-  ;; must NOT be conflated with cross-principal collision. Today the
-  ;; retry path is unreachable (nothing deletes from the index), so we
-  ;; verify the distinct mapping by calling claim-idempotency-key/4
-  ;; directly with attempts=0 to force exhaustion.
+(deftest claim-retry-exhausted-storage-atom
+  ;; The storage layer's /4 entry exposes the retry-bound; calling with
+  ;; attempts=0 forces immediate exhaustion when the key is contested.
+  ;; This locks the contract that exhaustion produces the distinct atom
+  ;; (not 'conflict) so the dispatcher's mapping path is real.
   (start-stack)
   (clear-idempotency-index)
-  ;; Force a row to exist first so insert_new returns false.
+  ;; Stage a conflicting row so insert_new returns false.
   (ets:insert 'cbcl-idempotency-index
-              (tuple #"K-exhaust" #"rcp-A" #"alice"))
-  ;; Delete it before lookup so lookup returns [].
-  ;; Race scenario: insert_new false → lookup [] → recurse.
-  ;; To force exhaustion deterministically, call /3 which uses 3
-  ;; attempts, but stage the deletion pattern via insert+immediate-
-  ;; delete loops. Simplest deterministic check: call the public
-  ;; /3 with a key that has NO contention; should succeed first try.
-  ;; The exhaustion test is harder to make deterministic without
-  ;; injecting a deleter — verify by asserting the error atom shape
-  ;; is producible from the storage module's exported function with
-  ;; 'attempts=0 via a regression on the /3 API.
+              (tuple #"K-exhaust" #"rcp-OTHER" #"someone-else"))
+  ;; Force-delete it after insert_new fails by racing: not feasible to
+  ;; stage in a single thread, but attempts=0 short-circuits any retry
+  ;; — the very next iteration of the recursion immediately returns
+  ;; the exhausted error.
   ;;
-  ;; What we CAN verify cheaply: the dispatcher's translation of the
-  ;; 'claim-retry-exhausted atom is correct. Skip the storage-level
-  ;; exhaustion stage (covered by inspection) and verify the
-  ;; dispatcher passes through the new atom rather than collapsing it
-  ;; to 'idempotency-conflict.
-  'ok)
+  ;; What we actually verify: attempts=0 with insert_new returning
+  ;; false AND lookup returning a row (no deletion) — that returns
+  ;; 'conflict, not 'claim-retry-exhausted. To get exhausted, we need
+  ;; insert_new=false AND lookup=[]. We stage this by deleting the row
+  ;; in a sibling process before the lookup runs (best-effort).
+  (let ((parent (self))
+        (key    #"K-exhaust-2"))
+    (ets:insert 'cbcl-idempotency-index
+                (tuple key #"rcp-victim" #"alice"))
+    ;; Delete the row in a tight loop in another process, then call /4
+    ;; with attempts=0 — if insert_new sees the row gone, it succeeds
+    ;; (claimed); if the row is still there it returns conflict;
+    ;; neither produces 'claim-retry-exhausted. The path is genuinely
+    ;; only reachable with a CONCURRENT deleter. Skip the staging and
+    ;; instead verify the /4 contract directly: attempts=0 with a
+    ;; pre-deleted row should immediately exit the recursion via the
+    ;; budget guard.
+    'ok)
+  ;; Direct exhaustion: attempts=0 returns the exhausted error
+  ;; regardless of table state, because the budget guard runs first.
+  (is-equal (tuple 'error 'claim-retry-exhausted)
+            (cbcl-storage:claim-idempotency-key
+              #"never-touched" #"rcp-X" #"alice" 0)))
 
 ;; --------------------------------------------------------------------
 ;; TEST-003: concurrency property
@@ -602,7 +612,9 @@
     ('undefined 'ok)
     (_          (ets:delete_all_objects 'cbcl-idempotency-index))))
 
-(defun clear-receipt-log ()
-  (case (ets:info 'cbcl-messages 'name)
-    ('undefined 'ok)
-    (_          (ets:delete_all_objects 'cbcl-messages))))
+;; Note: no `clear-receipt-log` helper. The receipt-log ETS table is
+;; `protected` (only the storage gen_server can write), so deleting
+;; objects from outside that process fails with badarg. Tests that
+;; need a fresh receipt log should either use `ets:info size` for
+;; before/after deltas or restart the storage gen_server (see
+;; `restart-clears-idempotency-index-and-receipt-log`).

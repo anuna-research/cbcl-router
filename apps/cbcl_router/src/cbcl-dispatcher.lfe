@@ -154,7 +154,7 @@
    (case (cbcl-storage:lookup-idempotency-key key)
      ((tuple 'error 'not-found) 'fresh)
      ((tuple 'ok existing-receipt-id existing-principal-id)
-      (if (=:= existing-principal-id (principal->id principal))
+      (if (=:= existing-principal-id (principal->idem-id principal))
         (tuple 'replay existing-receipt-id)
         'conflict)))))
 
@@ -217,21 +217,46 @@
   (case (find-ask-row rows)
     ('none 'null)
     (ask-row
-     (case (catch (element 7 ask-row))
-       ((tuple 'EXIT _) 'null)               ;; defensive — schema drift
-       ('undefined      'null)
-       (agent-id        agent-id)))))
+     (case (ask-row-dispatched-to ask-row)
+       ('undefined 'null)
+       (v          v)))))
 
-;; status is the lifecycle stage inferred from row kinds:
-;;   - rows contains only ask        → "pending"
-;;   - ask + tells but no terminal   → "dispatched"
-;;   - any reply or error row exists → "terminal"
+;; status is the lifecycle stage inferred from row kinds + the ask
+;; row's dispatched_to field:
+;;
+;;   - any reply or error row exists                 → "terminal"
+;;   - ask row has non-null dispatched_to            → "dispatched"
+;;     (this includes the in-flight window between dispatch and the
+;;     agent's first tell — replays during that window correctly
+;;     surface "dispatched", not "pending")
+;;   - ask row's dispatched_to is null               → "pending"
+;;     (e.g., a future capacity-pending path that persists the row
+;;     before agent assignment; not produced under V1's synchronous-
+;;     dispatch architecture)
+;;
+;; The dispatched_to-aware logic is required to honour REQ-003's
+;; monotonic-state guarantee: producers retrying a fast-dispatched
+;; receipt must not see status regress from "dispatched" (in the
+;; fresh response) to "pending" (in the replay).
 (defun replay-status (rows)
   (cond
     ((has-row-kind? rows 'reply) #"terminal")
     ((has-row-kind? rows 'error) #"terminal")
-    ((has-row-kind? rows 'tell)  #"dispatched")
-    ('true                        #"pending")))
+    ('true
+     (case (find-ask-row rows)
+       ('none #"pending")              ;; defensive — should never happen
+       (ask-row
+        (case (ask-row-dispatched-to ask-row)
+          ('null      #"pending")
+          ('undefined #"pending")
+          (_agent-id  #"dispatched")))))))
+
+;; Extract dispatched_to from an ask row's element 7. Defensive against
+;; schema drift (older rows with fewer columns).
+(defun ask-row-dispatched-to (ask-row)
+  (case (catch (element 7 ask-row))
+    ((tuple 'EXIT _) 'null)
+    (v               v)))
 
 (defun find-ask-row
   ((()) 'none)
@@ -523,10 +548,10 @@
   (('undefined _receipt-id _principal) 'ok)
   ((key receipt-id principal)
    (case (cbcl-storage:claim-idempotency-key key receipt-id
-                                              (principal->id principal))
+                                              (principal->idem-id principal))
      ((tuple 'ok 'claimed) 'ok)
      ((tuple 'conflict existing-receipt-id existing-principal-id)
-      (if (=:= existing-principal-id (principal->id principal))
+      (if (=:= existing-principal-id (principal->idem-id principal))
         (tuple 'replay existing-receipt-id)
         'conflict))
      ((tuple 'error 'claim-retry-exhausted)
@@ -589,6 +614,12 @@
 ;; successful authentication; tests and internal callers may pass a
 ;; bare binary id. Returns the binary id, or <<"unknown">> as a last
 ;; resort so we still produce a syntactically valid CBCL frame.
+;;
+;; LENIENT — used by the CBCL reply-rendering path (write-meta-reply,
+;; write-teach-back) where producing a "with-unknown-recipient" frame
+;; is preferred to crashing the meta-reply path. Do NOT use this from
+;; security-relevant comparisons (idempotency owner-tracking,
+;; authorization decisions) — use principal->idem-id/1 instead.
 (defun principal->id (p)
   (cond
     ((is_binary p) p)
@@ -597,6 +628,22 @@
        (b (when (is_binary b)) b)
        (_ #"unknown")))
     ('true #"unknown")))
+
+;; STRICT principal-id extractor for idempotency owner tracking
+;; (SPEC-011 REQ-003). Unlike principal->id, this function RAISES on a
+;; malformed principal rather than returning a colliding sentinel. The
+;; sentinel-based version would let two distinct misconfigured
+;; principals collapse to the same <<"unknown">> owner, silently
+;; merging their requests for idempotency purposes. Raising surfaces
+;; the misconfiguration as a 500 instead.
+(defun principal->idem-id (p)
+  (cond
+    ((is_binary p) p)
+    ((is_map p)
+     (case (maps:get 'id p 'undefined)
+       (b (when (is_binary b)) b)
+       (_ (error (tuple 'principal-id-malformed p)))))
+    ('true (error (tuple 'principal-id-malformed p)))))
 
 (defun render-reply-bytes (recipient status kvs)
   (let ((kvs-iol (lists:map
