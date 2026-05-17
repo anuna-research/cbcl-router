@@ -320,11 +320,11 @@
       ((tuple 'undefined _)
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"teach-missing-define-name"))
-       (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+       (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
       ((tuple _ 'undefined)
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"teach-missing-define-body"))
-       (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+       (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
       (_
        (case (cbcl-dialect-store:teach name inner principal)
          ((tuple 'ok digest)
@@ -336,7 +336,7 @@
           (write-meta-reply receipt-id reply-to
                             (tuple 'ok (list (tuple #"digest" digest)
                                              (tuple #"name"   name))))
-          (tuple 'ok receipt-id seq capability #"router" 'false #"terminal")))))))
+          (tuple 'ok receipt-id seq capability 'null 'false #"terminal")))))))
 
 (defun announce-to-subscribers (name)
   (case (cbcl-dialect-store:resolve-name name)
@@ -390,7 +390,7 @@
     (cond
       ((andalso (=:= qtype #"list") (=:= dname 'undefined))
        (handle-query-list receipt-id reply-to)
-       (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+       (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
       ((=:= qtype #"list")
        ;; The wire form is `(query (list))` with no name parameter, but
        ;; the parser's generic two-symbol query clause happily produces
@@ -398,26 +398,26 @@
        ;; treating an arg-bearing list query as a successful enumeration.
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"list-takes-no-arguments"))
-       (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+       (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
       ((=/= qtype #"speak?")
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"unsupported-query-type"))
-       (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+       (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
       ((=:= dname 'undefined)
        (write-meta-reply receipt-id reply-to
                          (tuple 'error #"query-missing-dialect-name"))
-       (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+       (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
       ('true
        (case (cbcl-dialect-store:resolve-name dname)
          ((tuple 'error 'not-found)
           (write-meta-reply receipt-id reply-to
                             (tuple 'error #"router-does-not-speak"))
-          (tuple 'ok receipt-id seq capability #"router" 'false #"terminal"))
+          (tuple 'ok receipt-id seq capability 'null 'false #"terminal"))
          ((tuple 'ok digest)
           (case (cbcl-dialect-store:fetch digest)
             ((tuple 'ok row)
              (write-teach-back receipt-id reply-to row)
-             (tuple 'ok receipt-id seq capability #"router" 'false #"terminal")))))))))
+             (tuple 'ok receipt-id seq capability 'null 'false #"terminal")))))))))
 
 (defun handle-query-list (receipt-id reply-to)
   ;; Reply with a space-separated list of every dialect name in the

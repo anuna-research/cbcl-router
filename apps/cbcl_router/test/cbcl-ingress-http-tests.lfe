@@ -69,8 +69,6 @@
                              (list (tuple "authorization" (AUTH-HEADER))))
                       (list (tuple 'timeout 5000)) (list))
                 ((tuple 'ok (tuple (tuple _ get-status _) _gh _gb))
-                 (is (orelse (=:= get-status 200)
-                             (=:= get-status 404))) ;; 404 OK only if route truly missing
                  (is-equal 200 get-status))
                 (other (error (tuple 'location-get-failed other))))))))
        ;; NO long-cache Cache-Control header per NFR-002 v0.2.0. If

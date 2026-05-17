@@ -20,7 +20,7 @@ target: existing crate `cbcl-router`
 
 # SPEC-011: Idempotent Submission for the Ingress Endpoint
 
-> **Status:** Draft. The `Idempotency-Key` HTTP header is currently read in `cbcl-ingress-handler.lfe:39` but never threaded to the dispatcher (`cbcl-dispatcher.lfe:63-68` accepts the parameter but only uses it for logging). This means a producer retry across a transient network failure causes the same work to be dispatched twice. This specification closes that gap.
+> **Status:** Draft (v0.2.0; implementation landed on branch `spec/SPEC-011-idempotent-submission`). The pre-spec state was: the `Idempotency-Key` HTTP header was read in `cbcl-ingress-handler.lfe:39` but never threaded to the dispatcher, so producer retries across transient network failures caused the same work to be dispatched twice. This specification closed that gap; the Problem section below describes the conditions the implementation now addresses.
 
 ## Problem
 
@@ -310,6 +310,12 @@ Idempotency-key lookup SHALL add no more than 5 milliseconds (95th percentile) t
 - No new receipt row was created; no state was mutated.
 - Response body is `{type: "https://cbcl.dev/problems/idempotency-key-conflict", status: 409, title: "idempotency-key-conflict"}`. NO other fields about the existing receipt are disclosed.
 
+**Post-conditions on 503 Service Unavailable (claim-retry-exhausted):**
+
+- The idempotency-key claim retry budget (3 attempts) was exhausted against a transient storage condition (deleted-row race under future retention policies). Today this path is unreachable because nothing deletes from the index; reserved for forward-compatibility.
+- No new receipt row was created; no state was mutated.
+- Response body is `{type: "https://cbcl.dev/problems/claim-retry-exhausted", status: 503, ...}`. Distinct from 409 — this is a transient storage condition, NOT a cross-principal collision; producers MUST retry with backoff.
+
 **Implements:** [[#REQ-001]], [[#REQ-003]], [[#REQ-004]]
 
 **Verified by:** [[#TEST-001]] through [[#TEST-008]]
@@ -328,7 +334,7 @@ The implementation SHALL add a unique index over `idempotency_key WHERE idempote
 
 For the ETS-backed receipt log (current implementation), the index is a separate ETS table mapping `idempotency_key → receipt_id` maintained transactionally with the receipt insert. For the future Mnesia-backed receipt log (per [[SPEC-041-message-persistence]]), the index is a Mnesia secondary index on the receipts table.
 
-**Implements:** [[#REQ-002]], [[#REQ-005]]
+**Implements:** [[#REQ-002]], [[#REQ-003]], [[#REQ-005]]
 
 **Verified by:** [[#TEST-003]], [[#TEST-004]], [[#TEST-009]]
 
@@ -420,7 +426,7 @@ Each REQ has at least one positive test, plus negative-input and negative-output
 
 **Positive (terminal):** Drive R to terminal state (a `reply` or `error` row written via `cbcl-storage:append-terminal` or via the agent's WS path). P retries. Response carries `status="terminal"` and `dispatched_to` reflects the agent that handled R.
 
-**Positive (undispatched):** Submit with no agent available for the dialect. R is in the receipt log but `dispatched_to` is `null` / absent. P retries. Response carries `status="pending"` and `dispatched_to=null`.
+**Positive (undispatched) — DEFERRED:** This case ("submit with no agent available; receipt persists in `pending` state pending future agent registration") is **unreachable under V1's architecture**. V1's no-agent path returns `capacity-exceeded` *without* creating a receipt row (the idempotency claim happens inside `record-and-send`, which is skipped on the no-agent path). A future capacity-pending architecture that persists the row before agent assignment would activate this case; for V1 the assertion to make is the negation (`replay-reflects-pending-state` test in `cbcl-idempotency-tests.lfe`).
 
 **Negative-output:** Verify no replay response returns hardcoded placeholder values (`status="pending"` while R is terminal; `capability="replay"`; `dispatched_to="unknown"`). The fields must reflect storage reality.
 

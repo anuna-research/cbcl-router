@@ -441,40 +441,18 @@
 ;; --------------------------------------------------------------------
 
 (deftest claim-retry-exhausted-storage-atom
-  ;; The storage layer's /4 entry exposes the retry-bound; calling with
-  ;; attempts=0 forces immediate exhaustion when the key is contested.
-  ;; This locks the contract that exhaustion produces the distinct atom
-  ;; (not 'conflict) so the dispatcher's mapping path is real.
-  (start-stack)
-  (clear-idempotency-index)
-  ;; Stage a conflicting row so insert_new returns false.
-  (ets:insert 'cbcl-idempotency-index
-              (tuple #"K-exhaust" #"rcp-OTHER" #"someone-else"))
-  ;; Force-delete it after insert_new fails by racing: not feasible to
-  ;; stage in a single thread, but attempts=0 short-circuits any retry
-  ;; — the very next iteration of the recursion immediately returns
-  ;; the exhausted error.
+  ;; The storage layer's /4 entry exposes the retry-bound. The budget
+  ;; guard runs first (the function-clause for attempts=0), short-
+  ;; circuiting before any ETS access. This locks the contract that
+  ;; exhaustion produces the distinct {error, claim-retry-exhausted}
+  ;; atom — the dispatcher's mapping path translates that to 503, not
+  ;; the cross-principal 409.
   ;;
-  ;; What we actually verify: attempts=0 with insert_new returning
-  ;; false AND lookup returning a row (no deletion) — that returns
-  ;; 'conflict, not 'claim-retry-exhausted. To get exhausted, we need
-  ;; insert_new=false AND lookup=[]. We stage this by deleting the row
-  ;; in a sibling process before the lookup runs (best-effort).
-  (let ((parent (self))
-        (key    #"K-exhaust-2"))
-    (ets:insert 'cbcl-idempotency-index
-                (tuple key #"rcp-victim" #"alice"))
-    ;; Delete the row in a tight loop in another process, then call /4
-    ;; with attempts=0 — if insert_new sees the row gone, it succeeds
-    ;; (claimed); if the row is still there it returns conflict;
-    ;; neither produces 'claim-retry-exhausted. The path is genuinely
-    ;; only reachable with a CONCURRENT deleter. Skip the staging and
-    ;; instead verify the /4 contract directly: attempts=0 with a
-    ;; pre-deleted row should immediately exit the recursion via the
-    ;; budget guard.
-    'ok)
-  ;; Direct exhaustion: attempts=0 returns the exhausted error
-  ;; regardless of table state, because the budget guard runs first.
+  ;; A test that genuinely exercises the deleted-row race needs a
+  ;; concurrent deleter process; we don't stage that here because the
+  ;; race is unreachable under V1's no-eviction semantics. The path
+  ;; will be live once retention/eviction ships.
+  (start-stack)
   (is-equal (tuple 'error 'claim-retry-exhausted)
             (cbcl-storage:claim-idempotency-key
               #"never-touched" #"rcp-X" #"alice" 0)))

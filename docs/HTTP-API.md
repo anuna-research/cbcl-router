@@ -69,7 +69,7 @@ Under V1, no long-cache `Cache-Control` header is emitted. The receipt log is in
 }
 ```
 
-The reply is asynchronous — poll `GET /receipts/:receipt_id` to retrieve it.
+The reply is asynchronous — poll `GET /receipts/v1/:receipt_id` to retrieve it.
 
 **Error responses (`application/problem+json`)**
 
@@ -159,7 +159,9 @@ curl -fsS -X POST http://127.0.0.1:18080/ingress/v1/messages \
   --data-binary '(lang elf (ask @router "echo" :text "hello fleet"))'
 ```
 
-## `GET /receipts/:receipt_id`
+## `GET /receipts/v1/:receipt_id`
+
+(Also reachable at the unversioned alias `/receipts/:receipt_id` for back-compat with pre-SPEC-011 clients. New code should use the `/v1/` path; the `Location` header on every ingress 202 points there.)
 
 Returns the full message sequence for a receipt — ask, any progress frames, and the terminal reply or error — as newline-delimited canonical CBCL.
 
@@ -182,7 +184,7 @@ Rows are ordered by `seq`. Empty body and a 404 are distinct: an empty body mean
 **Example**
 
 ```bash
-curl -fsS http://127.0.0.1:18080/receipts/rcp-76F1A2AA06581E8D
+curl -fsS http://127.0.0.1:18080/receipts/v1/rcp-76F1A2AA06581E8D
 ```
 
 ## `GET /agent/v1` — WebSocket
