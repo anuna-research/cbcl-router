@@ -379,6 +379,14 @@
 
 (defun record-and-send (agent-id agent-pid dialect verb
                         message bytes principal state)
+  (if (cbcl-authz:revoked? agent-id dialect)
+    ;; CON-006: re-check authorization at dispatch — a grant revoked after the
+    ;; agent advertised must not receive routed asks.
+    (tuple 'reply (tuple 'error (tuple 'no-handler dialect)) state)
+    (do-record-and-send agent-id agent-pid dialect verb message bytes principal state)))
+
+(defun do-record-and-send (agent-id agent-pid dialect verb
+                           message bytes principal state)
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability (join-capability dialect verb)))
@@ -426,17 +434,20 @@
            (dialect    (element 8 row)))
        (case (cbcl-agent-registry:select-agent dialect)
          ((tuple 'ok new-aid new-pid)
-          (case (cbcl-readdress:readdress message new-aid receipt-id new-fence)
-            ((tuple 'ok bytes)
-             (cbcl-agent-registry:decr-inflight old-aid)
-             (cbcl-agent-registry:incr-inflight new-aid)
-             (ets:insert 'cbcl-inflight
-               (tuple receipt-id capability new-aid new-pid
-                      (erlang:monotonic_time) new-fence message dialect))
-             (record-selection receipt-id dialect new-aid)
-             (send-dispatch new-pid receipt-id bytes)
-             (tuple 'ok new-aid new-fence))
-            (err err)))
+          ;; CON-006: don't redispatch to an agent whose grant was revoked.
+          (if (cbcl-authz:revoked? new-aid dialect)
+            (tuple 'error 'no-handler)
+            (case (cbcl-readdress:readdress message new-aid receipt-id new-fence)
+              ((tuple 'ok bytes)
+               (cbcl-agent-registry:decr-inflight old-aid)
+               (cbcl-agent-registry:incr-inflight new-aid)
+               (ets:insert 'cbcl-inflight
+                 (tuple receipt-id capability new-aid new-pid
+                        (erlang:monotonic_time) new-fence message dialect))
+               (record-selection receipt-id dialect new-aid)
+               (send-dispatch new-pid receipt-id bytes)
+               (tuple 'ok new-aid new-fence))
+              (err err))))
          ((tuple 'error 'no-agent) (tuple 'error 'no-agent)))))))
 
 ;; SPEC-012 REQ-004 / OBS-003: record the routing-selection decision for audit.

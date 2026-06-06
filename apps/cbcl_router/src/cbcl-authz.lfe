@@ -9,7 +9,8 @@
 (defmodule cbcl-authz
   (export
     (decide 3)
-    (authorize 3)))
+    (authorize 3)
+    (revoked? 2)))
 
 ;; decide(LookupResult, Pubkey, Dialect) -> 'ok | {error, Reason}
 ;;   LookupResult :: {ok, #{public_key, status, capabilities}} | {error, _}
@@ -39,3 +40,16 @@
   (case (catch (cbcl-auth-shell-registry:lookup agent-id))
     ((tuple 'ok entry) (tuple 'ok entry))
     (_                 (tuple 'error 'not_found))))
+
+;; revoked?(AgentId, Dialect) -> boolean — the dispatch-time authorization
+;; re-check (CON-006). True iff an enrolment record EXISTS and the identity is
+;; no longer authorized for the dialect (status not active, or the dialect was
+;; removed from its grant). A missing record is NOT revoked: routing-registry
+;; membership was already gated by authz at advertise (REQ-002/REQ-005); this
+;; re-check exists to catch a grant revoked AFTER the agent connected.
+(defun revoked? (agent-id dialect)
+  (case (lookup agent-id)
+    ((tuple 'ok entry)
+     (orelse (=/= (maps:get 'status entry 'undefined) 'active)
+             (not (lists:member dialect (maps:get 'capabilities entry '())))))
+    ((tuple 'error _) 'false)))

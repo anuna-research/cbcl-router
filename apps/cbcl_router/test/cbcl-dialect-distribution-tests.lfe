@@ -582,6 +582,22 @@
     (is (>= (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 0)) 1))
     (receive ((tuple 'dispatch-ask _ _) 'ok) (after 500 (error 'no-redispatch)))))
 
+;; CON-006: authorization is re-checked at dispatch — a grant REVOKED after the
+;; agent connected+advertised must not receive routed asks.
+(deftest dispatch-rechecks-authz-revoked-after-connect
+  (start-stack)
+  (ws-enroll #"revagent" (list #"rev-d"))
+  (cbcl-agent-registry:register #"revagent" (self) #"revagent" (list #"rev-d"))
+  ;; while enrolled+active, it routes
+  (is-equal #"revagent" (ok-dispatched-to
+                          (submit! #"(lang rev-d (ask @any \"go\"))" #"prod")))
+  ;; revoke the grant — the routing registry still lists it, but dispatch must
+  ;; re-check authz and refuse to route
+  (cbcl-auth-shell-registry:revoke #"revagent")
+  (case (submit! #"(lang rev-d (ask @any \"go2\"))" #"prod")
+    ((tuple 'error (tuple 'no-handler _)) 'ok)
+    (other (error (tuple 'routed-to-revoked-agent other)))))
+
 ;; CON-003: no capable agent for the dialect → a structured no-handler result
 (deftest no-handler-when-no-capable-agent
   (start-stack)
