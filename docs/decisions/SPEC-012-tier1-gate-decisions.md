@@ -154,6 +154,29 @@ phase 1 collapses entirely and enrolment is just the admin-signed grant — no P
 
 ---
 
+## OQ-006 (in part) — EdDSA-JWT ingress alternative — **DEFERRED for V1**
+
+> CON-005 permits the producer ingress to accept *either* an RFC 9421 HTTP
+> Message Signature *or* an EdDSA JWT. Which to ship?
+
+### Decision: ship only the RFC 9421 HTTP Message Signature for V1; defer the EdDSA-JWT alternative.
+
+Rationale (endorsed by the slice-1 code review NB#2 and OQ-006):
+- A second authentication path on an **internet-facing** door is pure added
+  attack surface (alg-confusion `none`/`HS*`, and a JWT signs its own claims, not
+  the HTTP body — it needs a `digest` claim bound to the RFC 9530 body digest to
+  be safe, i.e. it must reconstruct exactly the protection RFC 9421 already gives).
+- RFC 9421 (implemented in `cbcl-http-sig`) already covers method + target +
+  body-digest with freshness and a single-use nonce — it is sufficient and is the
+  reviewed path.
+- If a JWT path is later required (e.g. for a client that can't do RFC 9421), it
+  must: pin `alg: EdDSA` + `crv: Ed25519`, reject `none`/`HS*`, and carry a
+  `digest` claim bound to the body — and get its own adversarial review before
+  going live.
+
+Effect: `task-eddsa-jwt-alt` is closed as a deliberate **deferral**, not an
+implementation. The ingress accepts RFC 9421 only.
+
 ## Cross-references
 
 - `CON-002`, `REQ-003` (addressing) — driven by OQ-002.
