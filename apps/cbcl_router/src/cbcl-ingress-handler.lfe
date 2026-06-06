@@ -11,7 +11,8 @@
 
 (defmodule cbcl-ingress-handler
   (export
-    (init 2)))
+    (init 2)
+    (problem-body 3)))
 
 (defun init (req state)
   (let ((method (cowboy_req:method req)))
@@ -92,19 +93,20 @@
     (respond 202 body req state)))
 
 (defun respond-problem (code type-slug reason req state)
-  (let* ((type-uri (iolist_to_binary
-                    (list #"https://cbcl.dev/problems/" type-slug)))
-         (detail   (iolist_to_binary
-                    (io_lib:format "~p" (list reason))))
-         (body     (jsx:encode (map #"type"   type-uri
-                                    #"status" code
-                                    #"detail" detail)))
-         (req1     (cowboy_req:reply
-                    code
-                    (map #"content-type" #"application/problem+json")
-                    body
-                    req)))
+  (let ((req1 (cowboy_req:reply
+                code
+                (map #"content-type" #"application/problem+json")
+                (problem-body code type-slug reason)
+                req)))
     (tuple 'ok req1 state)))
+
+;; RFC 9457 Problem Details object (pure, testable): type/title/status/detail.
+(defun problem-body (code type-slug reason)
+  (jsx:encode
+    (map #"type"   (iolist_to_binary (list #"https://cbcl.dev/problems/" type-slug))
+         #"title"  type-slug
+         #"status" code
+         #"detail" (iolist_to_binary (io_lib:format "~p" (list reason))))))
 
 (defun respond (code body req state)
   (let ((req1 (cowboy_req:reply
