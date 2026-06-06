@@ -303,5 +303,19 @@ Reviewer NOTES confirmed solid: canonical re-minting (no structure injection,
 producer can't spoof :thread/:fence), ETS ownership/concurrency, inflight
 accounting across redispatch (incl. old==new), no unbounded lease growth.
 
-`task-slice-2-adversarial-review` → 3 blockers fixed + tested; confirmation
-re-review pending.
+**Confirmation re-review: NON_BLOCKING_ONLY** — B1/B2/B3 all **CLOSED**, no new
+blocking. Verified: no fence leniency survives anywhere; `revoked?` consulted on
+both dispatch + redispatch; heartbeat refreshes ts bounded by created-ts (cap
+enforced from original dispatch, race-safe in the gen_server); 9-element lease
+row consistent across all readers. Two new non-blocking items (tracked):
+- **NB-a**: a revoked-but-still-registered agent isn't re-selected among other
+  capable agents → returns no-handler (fails closed; availability gap). Fix:
+  re-select excluding the revoked agent, or drop it from the routing registry at
+  revocation.
+- **NB-b**: the dispatch-time `revoked?` re-check fails **open** if the
+  auth-shell-registry/ETS is down (`cbcl-authz:lookup` catch → not_found →
+  not-revoked). Acceptable given registry liveness; worth an explicit SLI.
+Plus NB2 (forged-terminal receipt-log pollution) still tracked.
+
+`task-slice-2-adversarial-review` → **converged (NON_BLOCKING_ONLY)**; completed.
+Slice-2 (dispatch-by-addressing + hard exactly-once) is DONE.
