@@ -10,26 +10,30 @@
 
 (defmodule cbcl-readdress
   (export
-    (readdress 3)))
+    (readdress 4)))
 
-(defun readdress (message new-recipient receipt-id)
+;; readdress(Message, NewRecipient, ReceiptId, Fence) — Fence is the lease
+;; fencing token (REQ-007); the agent echoes :thread and :fence in its reply so
+;; the hub correlates and rejects stale-fence replies after a redispatch.
+(defun readdress (message new-recipient receipt-id fence)
   (case (maps:get 'kind message 'unknown)
     ('dialect-message
-     (case (mint-simple (maps:get 'message message) new-recipient receipt-id)
+     (case (mint-simple (maps:get 'message message) new-recipient receipt-id fence)
        ((tuple 'ok inner)
         (tuple 'ok (iolist_to_binary
                      (list #"(lang " (maps:get 'dialect message) #" " inner #")"))))
        (err err)))
     ('simple-message
-     (mint-simple message new-recipient receipt-id))
+     (mint-simple message new-recipient receipt-id fence))
     (_ (tuple 'error 'unroutable))))
 
-;; (<perf> @<recipient> [<content>] [:k v ...] :thread "<receipt>")
-(defun mint-simple (msg recipient receipt-id)
+;; (<perf> @<recipient> [<content>] [:k v ...] :thread "<receipt>" :fence <n>)
+(defun mint-simple (msg recipient receipt-id fence)
   (let* ((perf    (maps:get 'performative msg 'undefined))
          (content (maps:get 'content msg 'undefined))
-         (params  (maps:put #"thread" (tuple 'string receipt-id)
-                            (maps:get 'params msg (map)))))
+         (params  (maps:put #"fence" (tuple 'integer fence)
+                            (maps:put #"thread" (tuple 'string receipt-id)
+                                      (maps:get 'params msg (map))))))
     (case perf
       ('undefined (tuple 'error 'no-performative))
       (_ (tuple 'ok

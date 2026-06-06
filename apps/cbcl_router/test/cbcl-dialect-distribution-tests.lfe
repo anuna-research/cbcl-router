@@ -516,6 +516,39 @@
       (_                     'ok))))
 
 ;; --------------------------------------------------------------------
+;; REQ-007: hard exactly-once under failover. A redispatch bumps the lease
+;; fence; the previously-dispatched agent's late reply (stale fence) is
+;; rejected, only the current-fence reply satisfies the receipt.
+;; --------------------------------------------------------------------
+
+(defun fence-terminal (receipt fence)
+  (map 'kind         'simple-message
+       'performative #"reply"
+       'content      (tuple 'string #"ok")
+       'params       (map #"thread" (tuple 'string receipt)
+                          #"fence"  (tuple 'integer fence))))
+
+(deftest exactly-once-stale-fence-reply-rejected
+  (start-stack)
+  (cbcl-agent-registry:register #"solo" (self) #"solo" (list #"fence-d"))
+  (let* ((r       (submit! #"(lang fence-d (ask @any \"go\"))" #"prod"))
+         (receipt (ok-receipt r)))
+    (is-equal #"solo" (ok-dispatched-to r))
+    (is-equal 1 (cbcl-agent-registry:inflight-count #"solo"))
+    ;; redispatch on (simulated) silence bumps the fence to 2
+    (let ((`#(ok ,_aid ,fence2) (cbcl-dispatcher:redispatch receipt)))
+      (is-equal 2 fence2)
+      ;; the original agent's late reply echoes the OLD fence (1) → rejected;
+      ;; the receipt is still outstanding (inflight unchanged)
+      (cbcl-dispatcher:ack-terminal #"solo" (self) (fence-terminal receipt 1))
+      (timer:sleep 20)
+      (is-equal 1 (cbcl-agent-registry:inflight-count #"solo"))
+      ;; a reply bearing the CURRENT fence (2) satisfies the receipt
+      (cbcl-dispatcher:ack-terminal #"solo" (self) (fence-terminal receipt 2))
+      (timer:sleep 20)
+      (is-equal 0 (cbcl-agent-registry:inflight-count #"solo")))))
+
+;; --------------------------------------------------------------------
 ;; NFR-002: routing-hub selection completes within 50ms p95 for a registry
 ;; of <= 1000 agents (SPEC-012 REQ-004 / NFR-002).
 ;; --------------------------------------------------------------------

@@ -29,7 +29,8 @@
     (submit 4)
     (submit 5)
     (ack-terminal 2)
-    (ack-terminal 3))
+    (ack-terminal 3)
+    (redispatch 1))
   (export
     ;; gen_server callbacks
     (init 1)
@@ -99,6 +100,10 @@
         (dispatch-to-agent dialect verb message bytes principal state))
        ((tuple 'error reason)
         (tuple 'reply (tuple 'error reason) state)))))
+  ;; REQ-007: redispatch runs in the server so it owns the protected
+  ;; cbcl-inflight table.
+  (((tuple 'redispatch receipt-id) _from state)
+   (tuple 'reply (do-redispatch receipt-id) state))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
@@ -324,12 +329,15 @@
     ;; SPEC-012 REQ-004 / ADR-006(e): mint a FRESH canonical ask re-addressed to
     ;; the chosen agent with the receipt threaded — never byte-edit the
     ;; producer's submitted bytes. The original bytes are what we log.
-    (case (cbcl-readdress:readdress message agent-id receipt-id)
+    (case (cbcl-readdress:readdress message agent-id receipt-id 1)
       ((tuple 'ok dispatch-bytes)
        (cbcl-storage:append-ask receipt-id seq message bytes principal)
+       ;; lease row: {receipt, capability, aid, pid, ts, fence, message, dialect}
+       ;; fence starts at 1 (REQ-007); message+dialect kept so redispatch can
+       ;; re-select + re-mint to another agent on silence/failover.
        (ets:insert 'cbcl-inflight
          (tuple receipt-id capability agent-id agent-pid
-                (erlang:monotonic_time)))
+                (erlang:monotonic_time) 1 message dialect))
        (cbcl-agent-registry:incr-inflight agent-id)
        (record-selection receipt-id dialect agent-id)
        (send-dispatch agent-pid receipt-id dispatch-bytes)
@@ -340,6 +348,40 @@
        (logger:warning "readdress failed receipt=~s reason=~p"
                        (list receipt-id reason))
        (tuple 'reply (tuple 'error (tuple 'readdress-failed reason)) state)))))
+
+;; SPEC-012 REQ-007: redispatch a routed ask on agent silence/failure. Bump the
+;; lease fence, re-select a capable agent, re-mint the ask to it, and update the
+;; lease. The previously-dispatched agent's late reply now bears a stale fence
+;; and is rejected by clear-inflight-for — failover without double-acceptance.
+;; Callable by a lease-expiry timer or operationally. -> {ok, NewAid, NewFence}
+;; | {error, Reason}. Routed through the server (the cbcl-inflight table is
+;; protected and owned by it).
+(defun redispatch (receipt-id)
+  (gen_server:call 'cbcl-dispatcher (tuple 'redispatch receipt-id)))
+
+(defun do-redispatch (receipt-id)
+  (case (ets:lookup 'cbcl-inflight receipt-id)
+    (() (tuple 'error 'no-such-receipt))
+    ((cons row _)
+     (let ((capability (element 2 row))
+           (old-aid    (element 3 row))
+           (new-fence  (+ 1 (element 6 row)))
+           (message    (element 7 row))
+           (dialect    (element 8 row)))
+       (case (cbcl-agent-registry:select-agent dialect)
+         ((tuple 'ok new-aid new-pid)
+          (case (cbcl-readdress:readdress message new-aid receipt-id new-fence)
+            ((tuple 'ok bytes)
+             (cbcl-agent-registry:decr-inflight old-aid)
+             (cbcl-agent-registry:incr-inflight new-aid)
+             (ets:insert 'cbcl-inflight
+               (tuple receipt-id capability new-aid new-pid
+                      (erlang:monotonic_time) new-fence message dialect))
+             (record-selection receipt-id dialect new-aid)
+             (send-dispatch new-pid receipt-id bytes)
+             (tuple 'ok new-aid new-fence))
+            (err err)))
+         ((tuple 'error 'no-agent) (tuple 'error 'no-agent)))))))
 
 ;; SPEC-012 REQ-004 / OBS-003: record the routing-selection decision for audit.
 ;; V1 is a structured log line; the externally-verifiable (CT-style, RFC 9162)
@@ -504,7 +546,11 @@
                            (maps:get 'params message #m())))
          (thread (case (maps:get #"thread" params 'undefined)
                    ((tuple 'string b) b)
-                   (_                 'undefined))))
+                   (_                 'undefined)))
+         ;; echoed fence (REQ-007/ADR-007); 'undefined if the terminal omits it
+         (efence (case (maps:get #"fence" params 'undefined)
+                   ((tuple 'integer n) n)
+                   (_                  'undefined))))
     (case thread
       ('undefined 'ok)
       (_
@@ -512,10 +558,17 @@
          (() 'ok)
          ((cons row _)
           (let ((dispatched-aid (element 3 row))
-                (dispatched-pid (element 4 row)))
+                (dispatched-pid (element 4 row))
+                (row-fence      (element 6 row)))
+            ;; identity guards (aid/pid/current-session) AND the fence: a
+            ;; stale-fence reply (from an agent superseded by a redispatch) is
+            ;; rejected. The fence check is lenient when the terminal omits a
+            ;; fence (legacy terminals fall back to the identity guards).
             (case (and (=:= dispatched-aid sender-aid)
                        (orelse (=:= sender-pid 'undefined)
                                (=:= dispatched-pid sender-pid))
+                       (orelse (=:= efence 'undefined)
+                               (=:= efence row-fence))
                        (current-session? dispatched-aid dispatched-pid))
               ('true
                (ets:delete 'cbcl-inflight thread)
