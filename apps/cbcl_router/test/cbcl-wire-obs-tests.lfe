@@ -45,3 +45,18 @@
   (let ((before (histo-count #"cbcl_router_selection_duration_seconds")))
     (cbcl-wire-obs:record_selection_latency 1234)
     (is (> (histo-count #"cbcl_router_selection_duration_seconds") before))))
+
+(defun ctr (name)
+  (case (catch (prometheus_counter:value name))
+    (n (when (is_number n)) n)
+    (_ 0)))
+
+;; OBS-002: the exactly-once-violation counter exists and stays 0; lease-cap
+;; failovers are counted.
+(deftest test-obs-002-counters
+  (application:ensure_all_started 'prometheus)
+  (cbcl-wire-obs:setup)
+  (is-equal 0 (ctr #"cbcl_router_exactly_once_violations_total"))
+  (let ((before (ctr #"cbcl_router_lease_cap_failover_total")))
+    (cbcl-wire-obs:record_lease_failover)
+    (is (> (ctr #"cbcl_router_lease_cap_failover_total") before))))

@@ -167,6 +167,7 @@
                  (list #"(error @router \"lease-exhausted\" :thread \""
                        receipt #"\")"))))
     (cbcl-storage:append-terminal 'error msg bytes))
+  (cbcl-wire-obs:record_lease_failover)   ; OBS-002
   (logger:warning "lease exhausted receipt=~s fence=~p — failure receipt written"
                   (list receipt (element 6 row))))
 
