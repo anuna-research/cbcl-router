@@ -37,6 +37,11 @@
        ((tuple 'error reason)
         (respond-problem 401 #"unauthorized" reason req state))))))
 
+(defun bind-idempotency (raw principal body)
+  (if (=:= raw #"undefined")
+    #"undefined"
+    (cbcl-http-sig:idempotency-token raw principal (cbcl-http-sig:content-digest body))))
+
 (defun claim-nonce (principal nonce)
   (if (=:= nonce 'undefined)
     'no-nonce
@@ -68,8 +73,10 @@
      (respond-problem 400 #"malformed-cbcl" reason req state))))
 
 (defun dispatch-or-fail (message body principal req state)
-  (let* ((idem   (cowboy_req:header #"idempotency-key" req #"undefined"))
-         (result (cbcl-dispatcher:submit message body principal idem)))
+  (let* ((raw-idem (cowboy_req:header #"idempotency-key" req #"undefined"))
+         ;; CON-005: bind the client's idempotency key to (keyid, content-digest)
+         (idem     (bind-idempotency raw-idem principal body))
+         (result   (cbcl-dispatcher:submit message body principal idem)))
     (case result
       ((tuple 'ok receipt-id seq capability dispatched-to)
        (respond-202 receipt-id seq capability dispatched-to req state))

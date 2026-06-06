@@ -14,7 +14,16 @@
     (digest-matches? 2)
     (signature-base 4)
     (verify 8)
-    (authenticate-request 8)))
+    (authenticate-request 8)
+    (idempotency-token 3)))
+
+;; CON-005: bind a producer's Idempotency-Key to its keyid + the body's content
+;; digest, so the same client key cannot be replayed across a different body or
+;; principal. The bound token is what the dedup layer (SPEC-011) keys on.
+(defun idempotency-token (client-key keyid content-digest)
+  (base64:encode
+    (crypto:hash 'sha256
+      (iolist_to_binary (list client-key #":" keyid #":" content-digest)))))
 
 ;; RFC 9530 Content-Digest for a body: sha-256=:<base64(sha256(body))>:
 (defun content-digest (body)

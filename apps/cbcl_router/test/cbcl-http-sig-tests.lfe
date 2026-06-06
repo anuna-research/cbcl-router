@@ -19,6 +19,21 @@
     (is      (cbcl-http-sig:digest-matches? d #"hello world"))
     (is-not  (cbcl-http-sig:digest-matches? d #"tampered"))))
 
+;;; the idempotency token binds the client key to (keyid, content-digest): a
+;;; client can't reuse its key across a different body or principal (CON-005).
+(deftest test-idempotency-token-binding
+  (let ((d1 (cbcl-http-sig:content-digest #"body-1"))
+        (d2 (cbcl-http-sig:content-digest #"body-2")))
+    ;; deterministic for the same (key, keyid, digest)
+    (is-equal (cbcl-http-sig:idempotency-token #"k" #"alice" d1)
+              (cbcl-http-sig:idempotency-token #"k" #"alice" d1))
+    ;; a different body (digest) → different token (key not reusable across bodies)
+    (is-not-equal (cbcl-http-sig:idempotency-token #"k" #"alice" d1)
+                  (cbcl-http-sig:idempotency-token #"k" #"alice" d2))
+    ;; a different principal (keyid) → different token
+    (is-not-equal (cbcl-http-sig:idempotency-token #"k" #"alice" d1)
+                  (cbcl-http-sig:idempotency-token #"k" #"bob"   d1))))
+
 ;;; the RFC 9421 signature base: one "name": value line per covered component,
 ;;; then "@signature-params": <params> with NO trailing newline.
 (deftest test-signature-base
