@@ -20,7 +20,9 @@
     (terminate 3)
     ;; signed-member wire (SPEC-012)
     (new-conn-ctx 3)
-    (verify-frame 2)))
+    (gen-conn-nonce 0)
+    (verify-frame 2)
+    (verify-hello 2)))
 
 ;; State is a map: #{principal, agent-id, dialects}
 ;; SPEC-009: capability and dialect are collapsed — an agent
@@ -93,6 +95,12 @@
        'pubkey     pubkey
        'last_seq   0))
 
+;; Server-issued connection nonce: CSPRNG, 128-bit, unique and unpredictable
+;; per connection (REQ-001 (d)). Folded into every frame's signature; the agent
+;; echoes it via the signed envelope, proving freshness + possession at connect.
+(defun gen-conn-nonce ()
+  (crypto:strong_rand_bytes 16))
+
 ;; Verify one inbound wire frame against the connection context, composing the
 ;; pure policy core with the real Ed25519 verify and the real CBCL recipient
 ;; extraction. -> {ok, #{seq, payload, sig, recipient}, NewCtx} | {error, Reason}
@@ -101,6 +109,28 @@
     ctx wire
     (lambda (pk env sig) (cbcl-crypto-ed25519:verify pk env sig))
     (lambda (payload)    (cbcl-frame-recipient:extract payload))))
+
+;; Verify the connecting agent's signed hello: extract the advertised Ed25519
+;; key, bind it into the context, and verify the hello's own signature over the
+;; conn_nonce envelope — connect-time proof-of-possession (REQ-001 (d)). An
+;; agent that advertises a key it does not hold, or replays a hello signed for a
+;; different conn_nonce, fails here.
+;; -> {ok, #{pubkey, agent-id, dialects, seq, recipient}, NewCtx} | {error, Reason}
+(defun verify-hello (ctx wire)
+  (case (cbcl-signed-frame:decode wire)
+    ((tuple 'ok decoded)
+     (case (cbcl-hello:fields (mref decoded 'payload))
+       ((tuple 'ok hf)
+        (let ((ctx-keyed (mset ctx 'pubkey (mref hf 'pubkey))))
+          (case (verify-frame ctx-keyed wire)
+            ((tuple 'ok frame nctx)
+             (tuple 'ok
+                    (maps:merge hf (map 'seq       (mref frame 'seq)
+                                        'recipient (mref frame 'recipient)))
+                    nctx))
+            (err err))))
+       (err err)))
+    ((tuple 'error reason) (tuple 'error reason))))
 
 ;; --------------------------------------------------------------------
 ;; frame handling

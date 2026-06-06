@@ -44,3 +44,51 @@
          (wire (signed-wire sk #"hub-1" #"bob" 1 #"nonce-1" #"(ask @bob \"go\")"))
          (`#(ok ,_f ,ctx1) (cbcl-agent-ws:verify-frame ctx wire)))
     (is-equal #(error stale-seq) (cbcl-agent-ws:verify-frame ctx1 wire))))
+
+;;; the server-issued conn_nonce is 128-bit and unique per call (REQ-001 (d))
+(deftest test-gen-conn-nonce-128bit-unique
+  (let ((n1 (cbcl-agent-ws:gen-conn-nonce))
+        (n2 (cbcl-agent-ws:gen-conn-nonce)))
+    (is-equal 16 (byte_size n1))
+    (is-not-equal n1 n2)))
+
+;; --- hello connect proof-of-possession (hello-key-binding) -----------------
+
+(defun hello-payload (pk from)
+  (iolist_to_binary
+    (list #"(hello @router :from @" from #" :key \"" (base64:encode pk)
+          #"\" :dialects (demo))")))
+
+;; a signed hello wire frame (hello addresses @router → audience "router")
+(defun signed-hello-wire (sk pk hub nonce seq from)
+  (let* ((payload (hello-payload pk from))
+         (env (cbcl-signed-frame:envelope
+                (cbcl-frame-verify:ds-tag) hub #"router" seq nonce payload)))
+    (cbcl-signed-frame:encode seq payload (cbcl-crypto-ed25519:sign sk env))))
+
+;;; a genuine signed hello binds the advertised key into the context (connect-PoP)
+(deftest test-verify-hello-binds-key
+  (let* ((`#(,pk ,sk) (keypair))
+         (ctx  (cbcl-agent-ws:new-conn-ctx #"hub-1" #"nonce-1" 'undefined))
+         (wire (signed-hello-wire sk pk #"hub-1" #"nonce-1" 1 #"alice"))
+         (`#(ok ,hf ,nctx) (cbcl-agent-ws:verify-hello ctx wire)))
+    (is-equal pk      (mref hf 'pubkey))
+    (is-equal #"alice" (mref hf 'agent-id))
+    (is-equal pk      (mref nctx 'pubkey))     ; key now bound for later frames
+    (is-equal 1       (mref nctx 'last_seq))))
+
+;;; advertising a public key you do not hold (signed by a different key) fails
+(deftest test-verify-hello-rejects-key-without-private-key
+  (let* ((`#(,pk ,_sk)  (keypair))
+         (`#(,_pk2 ,sk2) (cbcl-crypto-ed25519:keygen (binary:copy (binary 8) 32)))
+         (ctx  (cbcl-agent-ws:new-conn-ctx #"hub-1" #"nonce-1" 'undefined))
+         ;; payload advertises pk, but the frame is signed by sk2
+         (wire (signed-hello-wire sk2 pk #"hub-1" #"nonce-1" 1 #"alice")))
+    (is-equal #(error bad-signature) (cbcl-agent-ws:verify-hello ctx wire))))
+
+;;; a hello captured for one connection's nonce, replayed on another, fails
+(deftest test-verify-hello-rejects-stale-conn-nonce
+  (let* ((`#(,pk ,sk) (keypair))
+         (ctx-b  (cbcl-agent-ws:new-conn-ctx #"hub-1" #"nonce-B" 'undefined))
+         (wire-a (signed-hello-wire sk pk #"hub-1" #"nonce-A" 1 #"alice")))
+    (is-equal #(error bad-signature) (cbcl-agent-ws:verify-hello ctx-b wire-a))))
