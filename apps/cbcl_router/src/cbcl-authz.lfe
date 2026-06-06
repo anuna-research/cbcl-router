@@ -10,7 +10,34 @@
   (export
     (decide 3)
     (authorize 3)
-    (revoked? 2)))
+    (revoked? 2)
+    (authorize-id 2)
+    (active? 1)))
+
+;; authorize-id(AgentId, Dialect) -> 'ok | {error, Reason}
+;; Authorization when identity is ALREADY proven by other means (e.g. an HTTP
+;; Message Signature verified against the enrolled key). Requires the identity to
+;; be enrolled, active, and granted the dialect — no key-match (the caller proved
+;; key possession). Unenrolled is refused (REQ-002: the public door grants
+;; nothing to a key it has not enrolled). Reason :: unenrolled | revoked |
+;; not-capable.
+(defun authorize-id (agent-id dialect)
+  (case (lookup agent-id)
+    ((tuple 'error _) (tuple 'error 'unenrolled))
+    ((tuple 'ok entry)
+     (cond
+       ((=/= (maps:get 'status entry 'undefined) 'active)
+        (tuple 'error 'revoked))
+       ((not (lists:member dialect (maps:get 'capabilities entry '())))
+        (tuple 'error 'not-capable))
+       ('true 'ok)))))
+
+;; active?(AgentId) -> boolean — enrolled and active (no dialect capability
+;; requirement; for non-dialect submissions like substrate meta ops).
+(defun active? (agent-id)
+  (case (lookup agent-id)
+    ((tuple 'ok entry) (=:= (maps:get 'status entry 'undefined) 'active))
+    ((tuple 'error _)  'false)))
 
 ;; decide(LookupResult, Pubkey, Dialect) -> 'ok | {error, Reason}
 ;;   LookupResult :: {ok, #{public_key, status, capabilities}} | {error, _}

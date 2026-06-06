@@ -15,6 +15,10 @@
     (problem-body 3)
     (ratelimit-headers 1)))
 
+;; Maximum ingress body size (REQ-006). Configurable; default 1 MiB.
+(defun INGRESS-MAX-BYTES ()
+  (application:get_env 'cbcl_router 'ingress_max_bytes 1048576))
+
 (defun init (req state)
   (let ((method (cowboy_req:method req)))
     (case method
@@ -26,7 +30,11 @@
 ;; content digest of the body. The body is read first (the signature covers its
 ;; digest); the keyid resolves to an enrolled public key.
 (defun handle-post (req0 state)
-  (case (cowboy_req:read_body req0)
+  ;; bound the ingress body (REQ-006); cowboy returns {more,...} when the body
+  ;; exceeds the single-read length — reject rather than crash to a bare 500.
+  (case (cowboy_req:read_body req0 (map 'length (INGRESS-MAX-BYTES)))
+    ((tuple 'more _data req)
+     (reject 413 #"payload-too-large" 'payload-too-large 'oversized req state))
     ((tuple 'ok body req)
      (case (authenticate-sig req body)
        ((tuple 'ok principal nonce)
@@ -96,9 +104,25 @@
 (defun process-message (body principal req state)
   (case (cbcl-parser:parse-message body)
     ((tuple 'ok message)
-     (dispatch-or-fail message body principal req state))
+     ;; REQ-006/CON-005/CON-006: a verified signature proves the producer's
+     ;; IDENTITY; it must still be AUTHORIZED for the submitted dialect (and be
+     ;; active). Identity ≠ authorization holds on the public door too.
+     (case (authorize-producer principal message)
+       ('ok
+        (dispatch-or-fail message body principal req state))
+       ((tuple 'error _why)
+        (reject 403 #"forbidden" 'producer-not-authorized 'authz-reject req state))))
     ((tuple 'error reason)
-     (respond-problem 400 #"malformed-cbcl" reason req state))))
+     (reject 400 #"malformed-cbcl" reason 'malformed req state))))
+
+;; A dialect ask requires capability for that dialect; other submissions (meta
+;; substrate ops) require an enrolled, active principal.
+(defun authorize-producer (principal message)
+  (case (maps:get 'kind message 'unknown)
+    ('dialect-message
+     (cbcl-authz:authorize-id principal (maps:get 'dialect message)))
+    (_
+     (if (cbcl-authz:active? principal) 'ok (tuple 'error 'inactive)))))
 
 (defun dispatch-or-fail (message body principal req state)
   (let* ((raw-idem (cowboy_req:header #"idempotency-key" req #"undefined"))

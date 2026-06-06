@@ -617,6 +617,24 @@
     ((tuple 'error (tuple 'no-handler _)) 'ok)
     (other (error (tuple 'routed-to-revoked-agent other)))))
 
+;; REQ-006/CON-006: producer authorization for the HTTP ingress — identity
+;; (signature) is not authorization. authorize-id requires enrolled+active+
+;; capable; active? requires enrolled+active.
+(deftest producer-authorization-decision
+  (start-stack)
+  (ws-enroll #"prod-a" (list #"pd1"))
+  ;; enrolled + active + granted → ok; granted-but-other-dialect → not-capable
+  (is-equal 'ok                 (cbcl-authz:authorize-id #"prod-a" #"pd1"))
+  (is-equal #(error not-capable) (cbcl-authz:authorize-id #"prod-a" #"pd2"))
+  (is      (cbcl-authz:active? #"prod-a"))
+  ;; never-enrolled producer is refused (TOFU grants nothing on the public door)
+  (is-equal #(error unenrolled) (cbcl-authz:authorize-id #"ghost" #"pd1"))
+  (is-not  (cbcl-authz:active? #"ghost"))
+  ;; revoked after enrolment → refused
+  (cbcl-auth-shell-registry:revoke #"prod-a")
+  (is-equal #(error revoked) (cbcl-authz:authorize-id #"prod-a" #"pd1"))
+  (is-not  (cbcl-authz:active? #"prod-a")))
+
 ;; CON-003: no capable agent for the dialect → a structured no-handler result
 (deftest no-handler-when-no-capable-agent
   (start-stack)
