@@ -215,11 +215,13 @@
         (submit! #"(lang d (ask @any \"go\"))" #"prod")
         (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))
         ;; Late terminal from pid-old echoing R1 — must be rejected.
+        ;; echoes the matching fence (1) so it's the pid/session guard — not the
+        ;; fence — that rejects this stale-session terminal.
         (let ((late (map 'kind 'simple-message
                          'performative #"reply"
                          'content (tuple 'string #"ok")
-                         'params  (map #"thread"
-                                       (tuple 'string receipt-id)))))
+                         'params  (map #"thread" (tuple 'string receipt-id)
+                                       #"fence"  (tuple 'integer 1)))))
           (cbcl-dispatcher:ack-terminal #"agent" pid-old late))
         (timer:sleep 50)
         (is-equal 1 (cbcl-agent-registry:inflight-count #"agent"))))
@@ -274,12 +276,13 @@
            (receipt-id (ok-receipt r1)))
       (is-equal #"alice" (ok-dispatched-to r1))
       (is-equal 1 (cbcl-agent-registry:inflight-count #"alice"))
-      ;; Mallory sends a reply echoing alice's receipt.
+      ;; Mallory sends a reply echoing alice's receipt + the matching fence (1),
+      ;; so it's the agent-id guard — not the fence — that rejects it.
       (let ((forged (map 'kind 'simple-message
                          'performative #"reply"
                          'content      (tuple 'string #"ok")
-                         'params       (map #"thread"
-                                            (tuple 'string receipt-id)))))
+                         'params       (map #"thread" (tuple 'string receipt-id)
+                                            #"fence"  (tuple 'integer 1)))))
         (cbcl-dispatcher:ack-terminal #"mallory" pid-b forged))
       ;; Give the cast a moment to process.
       (timer:sleep 50)
@@ -606,6 +609,29 @@
       ((tuple 'ok rows)
        (is (lists:any (lambda (row) (=:= (element 2 row) 'error)) rows)))
       (other (error (tuple 'no-failure-receipt other))))))
+
+;; REQ-007: a terminal that OMITS :fence must be rejected (no leniency) — else
+;; a superseded agent could bypass stale-fence rejection by dropping the field.
+(deftest fence-omitting-terminal-rejected
+  (start-stack)
+  (cbcl-agent-registry:register #"fo" (self) #"fo" (list #"fo-d"))
+  (let ((receipt (ok-receipt (submit! #"(lang fo-d (ask @any \"go\"))" #"prod"))))
+    (is-equal 1 (cbcl-agent-registry:inflight-count #"fo"))
+    ;; no :fence → rejected; receipt stays outstanding
+    (cbcl-dispatcher:ack-terminal #"fo" (self)
+      (map 'kind 'simple-message 'performative #"reply"
+           'content (tuple 'string #"ok")
+           'params (map #"thread" (tuple 'string receipt))))
+    (timer:sleep 20)
+    (is-equal 1 (cbcl-agent-registry:inflight-count #"fo"))
+    ;; the correct-fence terminal satisfies it
+    (cbcl-dispatcher:ack-terminal #"fo" (self)
+      (map 'kind 'simple-message 'performative #"reply"
+           'content (tuple 'string #"ok")
+           'params (map #"thread" (tuple 'string receipt)
+                        #"fence" (tuple 'integer 1))))
+    (timer:sleep 20)
+    (is-equal 0 (cbcl-agent-registry:inflight-count #"fo"))))
 
 ;; --------------------------------------------------------------------
 ;; NFR-002: routing-hub selection completes within 50ms p95 for a registry

@@ -613,18 +613,20 @@
        (case (ets:lookup 'cbcl-inflight thread)
          (() 'ok)
          ((cons row _)
-          (let ((dispatched-aid (element 3 row))
-                (dispatched-pid (element 4 row))
-                (row-fence      (element 6 row)))
-            ;; identity guards (aid/pid/current-session) AND the fence: a
-            ;; stale-fence reply (from an agent superseded by a redispatch) is
-            ;; rejected. The fence check is lenient when the terminal omits a
-            ;; fence (legacy terminals fall back to the identity guards).
-            (case (and (=:= dispatched-aid sender-aid)
-                       (orelse (=:= sender-pid 'undefined)
-                               (=:= dispatched-pid sender-pid))
-                       (orelse (=:= efence 'undefined)
-                               (=:= efence row-fence))
+          (let* ((dispatched-aid (element 3 row))
+                 (dispatched-pid (element 4 row))
+                 (lease   (cbcl-lease:new thread dispatched-aid
+                                          dispatched-pid (element 6 row)))
+                 ;; legacy ack-terminal/2 path (sender-pid undefined) skips the
+                 ;; pid check by matching the row's pid; /3 callers pass self().
+                 (chk-pid (if (=:= sender-pid 'undefined)
+                            dispatched-pid sender-pid)))
+            ;; The decision is the tested cbcl-lease:accept? — (receipt, aid,
+            ;; pid) match AND the MANDATORY current fence (no leniency: the hub
+            ;; always mints :fence, so a fence-omitting or stale-fence reply is
+            ;; rejected, REQ-007/ADR-007) — plus the current-session guard.
+            (case (and (=:= 'ok (cbcl-lease:accept? lease thread sender-aid
+                                                    chk-pid efence))
                        (current-session? dispatched-aid dispatched-pid))
               ('true
                (ets:delete 'cbcl-inflight thread)
