@@ -2,7 +2,7 @@
 id: SPEC-012
 title: Unified Signed-Member Protocol — cbcl-router migration and hub consolidation
 status: draft
-version: 0.3.0
+version: 0.4.0
 audience: security, protocol, router implementers, hark/agent SDK authors
 created: 2026-06-06
 source-protocol: ../../handbook/engineering/usdd-agent-protocol.md
@@ -25,7 +25,7 @@ license: CC BY 4.0
 | Document ID | SPEC-012 |
 | Title | Unified Signed-Member Protocol — cbcl-router migration and hub consolidation |
 | Status | draft |
-| Version | 0.3.0 |
+| Version | 0.4.0 |
 | Date | 2026-06-06 |
 | Owners | Anuna Research |
 | Primary audience | Security engineers, router/hub implementers, `[[hark]]` / agent SDK authors |
@@ -90,9 +90,9 @@ Normative per RFC 2119; each `[[REQ-###]]` atomic and verifiable.
 
 #### REQ-001: Per-frame signed-member wire
 
-The routing hub SHALL accept agent WebSocket connections on which **every** frame is `[[Ed25519]]`-signed over its canonical payload and reconciled against the message `:from` (`[[SPEC-001-cbcl-chat-core#CON-006]]`), identical to the fanning hub. The wire SHALL NOT use a per-connection `[[challenge-response]]` handshake or session tokens.
+The routing hub SHALL accept agent WebSocket connections (`[[RFC 6455]]`, over TLS 1.3 `[[RFC 8446]]`) on which **every** frame is `[[Ed25519]]`-signed over its canonical payload and reconciled against the message `:from` (`[[SPEC-001-cbcl-chat-core#CON-006]]`), identical to the fanning hub. The signature scheme SHALL be PureEd25519 as defined in `[[RFC 8032]]` (not Ed25519ph). The wire SHALL NOT use a per-connection `[[challenge-response]]` handshake or session tokens.
 
-Trace: `[[#ADR-001]]`, `[[#CON-001]]`, `[[#TEST-001]]`, supersedes `[[SPEC-007-crypto-agent-auth]]` (challenge-response).
+Trace: `[[#ADR-001]]`, `[[#CON-001]]`, `[[#TEST-001]]`, `[[RFC 8032]]`, `[[RFC 6455]]`, supersedes `[[SPEC-007-crypto-agent-auth]]` (challenge-response).
 
 #### REQ-002: Authorization is retained and is distinct from identity
 
@@ -120,9 +120,9 @@ Trace: `[[#CON-004]]`, `[[SPEC-009-dialect-distribution]]`, `[[#TEST-005]]`.
 
 #### REQ-006: Signed HTTP producer ingress
 
-The routing hub SHALL retain an HTTP ingress by which a non-WebSocket producer submits an ask. The request SHALL be authenticated by signature (an `[[Ed25519]]` signed request or an EdDSA JWT), rate-limited, and authorization-checked; the hub SHALL dispatch the ask (`[[#REQ-004]]`) and return a result correlated by receipt (`[[SPEC-011-idempotent-submission]]`).
+The routing hub SHALL retain an HTTP ingress by which a non-WebSocket producer submits an ask. The request SHALL be authenticated by signature — an `[[Ed25519]]` HTTP Message Signature (`[[RFC 9421]]`) or an EdDSA JWT (`[[RFC 8037]]`/`[[RFC 7515]]`/`[[RFC 7519]]`) — rate-limited (`[[RFC 6585]]` `429`; advertised per `[[draft-ietf-httpapi-ratelimit-headers]]`), and authorization-checked; the hub SHALL dispatch the ask (`[[#REQ-004]]`) and return a result correlated by receipt (`[[SPEC-011-idempotent-submission]]`). Error responses SHALL use Problem Details (`[[RFC 9457]]`).
 
-Trace: `[[#ADR-005]]`, `[[#CON-005]]`, `[[#TEST-006]]`.
+Trace: `[[#ADR-005]]`, `[[#CON-005]]`, `[[#TEST-006]]`, `[[RFC 9421]]`.
 
 #### REQ-007: Hard exactly-once for routed asks
 
@@ -203,7 +203,7 @@ Routing-hub selection + re-addressing SHALL complete within 50 ms p95 for a regi
 ## 5. Contracts
 
 ### CON-001: Signed-member WebSocket join (reused)
-**Interface.** As `[[SPEC-003-hark-agent-chat-transport#CON-001]]` / `[[SPEC-001-cbcl-chat-core#CON-006]]`: connect, send a signed `(hello … :from @handle :key "<ed25519-pub-b64>" [:dialects (…)])`; every subsequent frame is `len(4) ‖ payload ‖ sig(64)`, verified and reconciled against `:from`. The routing hub additionally checks the identity against its authorization registry (`[[#CON-006]]`) before admitting capabilities.
+**Interface.** As `[[SPEC-003-hark-agent-chat-transport#CON-001]]` / `[[SPEC-001-cbcl-chat-core#CON-006]]`: connect, send a signed `(hello … :from @handle :key "<ed25519-pub-b64>" [:dialects (…)])`; every subsequent frame is `len(4) ‖ payload ‖ sig(64)` where `sig` is a 64-byte PureEd25519 signature (`[[RFC 8032]]`) over `payload`, verified and reconciled against `:from`. The routing hub additionally checks the identity against its authorization registry (`[[#CON-006]]`) before admitting capabilities.
 Implements: `[[#REQ-001]]`, `[[#REQ-005]]`. Verified by: `[[#TEST-001]]`, `[[#TEST-002]]`.
 
 ### CON-002: Dispatch-by-addressing
@@ -212,7 +212,7 @@ Implements: `[[#REQ-003]]`. Verified by: `[[#TEST-003]]`.
 
 ### CON-003: Routing-hub selection + re-addressing + receipts
 **Interface.** `route(ask, registry) -> (chosen_agent, receipt)`: pick one authorized capable agent, deliver the ask re-addressed to it, open a lease + receipt; on lease expiry without a reply, redispatch to the next candidate; correlate the eventual reply to the receipt. Selection is recorded for audit.
-**Error model:** no capable authorized agent ⇒ the producer/asker receives a structured "no handler" result; lease exhaustion ⇒ a failure receipt.
+**Error model:** no capable authorized agent ⇒ the producer/asker receives a structured "no handler" result (over the HTTP ingress, a Problem Details object, `[[RFC 9457]]`); lease exhaustion ⇒ a failure receipt.
 Implements: `[[#REQ-004]]`, `[[#REQ-007]]`. Verified by: `[[#TEST-004]]`, `[[#TEST-007]]`.
 
 ### CON-004: Optional capability advertisement
@@ -220,7 +220,7 @@ Implements: `[[#REQ-004]]`, `[[#REQ-007]]`. Verified by: `[[#TEST-004]]`, `[[#TE
 Implements: `[[#REQ-005]]`. Verified by: `[[#TEST-005]]`.
 
 ### CON-005: Signed HTTP producer ingress
-**Interface.** `POST /ingress` (or the existing route) with a signed body (Ed25519 detached signature header or EdDSA JWT) and an idempotency key; returns `202 + receipt id` (async) or the result (sync), per `[[SPEC-011-idempotent-submission]]`. Authorization + rate-limit checked before dispatch.
+**Interface.** `POST /ingress` (or the existing route) with request authentication by **HTTP Message Signatures** (`[[RFC 9421]]`) using the `ed25519` algorithm — the covered components SHALL include the method, target URI, and a content digest (`[[RFC 9530]]`) of the body, and the signature parameters SHALL carry `created`, `expires`, `keyid`, and a `nonce` for replay defence — **or**, alternatively, an EdDSA JWT (`alg: EdDSA`, `crv: Ed25519`; `[[RFC 8037]]`/`[[RFC 7515]]`/`[[RFC 7519]]`). An `Idempotency-Key` request header (`[[draft-ietf-httpapi-idempotency-key-header]]`) carries the idempotency key. Returns `202 + receipt id` (async) or the result (sync), per `[[SPEC-011-idempotent-submission]]`; errors are Problem Details (`[[RFC 9457]]`). Authorization + rate-limit checked before dispatch.
 Implements: `[[#REQ-006]]`. Verified by: `[[#TEST-006]]`.
 
 ### CON-006: Authorization model
@@ -228,7 +228,7 @@ Implements: `[[#REQ-006]]`. Verified by: `[[#TEST-006]]`.
 Implements: `[[#REQ-002]]`. Verified by: `[[#TEST-002]]`.
 
 ### CON-007: Webhook ingestion (external source → on-behalf signed message)
-**Interface.** A configured webhook source is `{ id, auth, handle, channel, template? }`. On `POST` to its ingress path the hub: (1) verifies the request by the source's `auth` scheme — an HMAC shared secret (e.g. GitHub `X-Hub-Signature-256`), a per-source token, or an EdDSA JWT — **not** a CBCL signature, since the source is not a CBCL identity; (2) rate-limits; (3) mints `(tell <channel> "<text>" :from <handle> :on-behalf "<source-ref>")` where `<text>` is the templated summary or the (size-bounded) payload, and **the hub signs it** with its key for `<handle>` (the on-behalf trusted-translator pattern, as the concierge mints on behalf of a human); (4) fans it to the channel.
+**Interface.** A configured webhook source is `{ id, auth, handle, channel, template? }`. On `POST` to its ingress path the hub: (1) verifies the request by the source's `auth` scheme — an HMAC shared secret (`[[RFC 2104]]` HMAC-SHA-256, e.g. GitHub `X-Hub-Signature-256`), a per-source token, an EdDSA JWT, or — for sources that support it — an HTTP Message Signature (`[[RFC 9421]]`, the same scheme as `[[#CON-005]]`) — **not** a CBCL signature, since the source is not a CBCL identity; (2) rate-limits; (3) mints `(tell <channel> "<text>" :from <handle> :on-behalf "<source-ref>")` where `<text>` is the templated summary or the (size-bounded) payload, and **the hub signs it** with its key for `<handle>` (the on-behalf trusted-translator pattern, as the concierge mints on behalf of a human); (4) fans it to the channel.
 **Pre-conditions:** the source is configured (id → auth + handle + channel); the handle is one the hub is authorized to sign on behalf of external sources.
 **Post-conditions:** "sign everything" holds **internally** (the fanned message is hub-signed and reconcilable); external auth is per-source. Replay is mitigated by the source scheme (timestamp/nonce) and/or an idempotency key.
 **Error model:** failed external auth or over-rate → `4xx`, no message minted; unconfigured source → `404`/`401`.
@@ -254,7 +254,7 @@ Per `[[PROTO-001]]` Verification Techniques; Tier-1 work additionally records th
 
 - **`[[#OBS-001]]`** — per-frame signature verify count + failure rate (histogram for `[[#NFR-001]]`).
 - **`[[#OBS-002]]`** — routed-ask exactly-once violations (double-delivery / double-execution) — should be zero.
-- **`[[#OBS-003]]`** — routing selection latency + the selection decision log (audit, `[[#NFR-002]]`).
+- **`[[#OBS-003]]`** — routing selection latency + the selection decision log (audit, `[[#NFR-002]]`). If the selection/receipt log ever needs to be *externally* verifiable (tamper-evident), the append-only Merkle-log construction of Certificate Transparency v2 (`[[RFC 9162]]`) is the pattern to adopt — out of scope for V1, noted as a forward path.
 - **`[[#OBS-004]]`** — HTTP-ingress auth-reject + rate-limit + idempotent-hit rates.
 
 ## 8. Migration and Consolidation Plan
@@ -286,7 +286,7 @@ So: **one language, one verified parser, many transports** (hub, Nostr, MCP, Sla
 A 2026 landscape scan (agent-interop protocols, signed/decentralised messaging, agent communication languages, dispatch primitives) found that **no external system combines all of** the hub's properties — humans+agents co-membership · typed *bounded* language · per-message signing · coordinator-free exactly-one selection · capability dispatch — but **every individual primitive has prior art**:
 
 - **Performatives** (`tell`/`ask`/`reply`) descend from `[[FIPA-ACL]]` / `[[KQML]]` speech acts (1990s); the modern field abandoned typed ACLs for free-form natural language, which this design deliberately reverses.
-- **Bounded grammar + verified parsing** is `[[LangSec]]` (CBCL's own published basis); content-addressed dialect identity is IPFS/IPLD-class.
+- **Bounded grammar + verified parsing** is `[[LangSec]]` (CBCL's own published basis); content-addressed dialect identity is IPFS/IPLD-class and aligns with the IETF `ni://` hash-naming scheme (`[[RFC 6920]]`).
 - **Selection**: `[[Rendezvous Hashing]]` (HRW) and VRF `[[Cryptographic Sortition]]` (Algorand) are standard distributed-systems primitives; the *application* to one-of-N agent answerer selection is the recombination, not a new primitive.
 
 Closest external systems and how they relate:
@@ -301,20 +301,61 @@ Closest external systems and how they relate:
 
 **Verdict.** The defensible contributions are the **integration** and two couplings nobody else ships: (1) **capability dispatch gated on a content-addressed, learnable, LangSec-bounded dialect** (learning a dialect *is* the capability and the commitment to serve it), and (2) **coordinator-free exactly-one answerer selection inside a shared human+agent channel**. Where the field is **ahead** — on-chain identity/reputation and payments (`ERC-8004`, `x402`, Coral) — is **deliberately deferred**: the economy/reputation layer is a later, standards-adoption concern that bolts onto the signed identity established here (`[[#OQ-001]]`), not a core requirement.
 
-## 10. Open Questions
+## 10. Standards Alignment and References
 
-- **`[[#OQ-001]]`** — does enrolment stay `[[SPAKE2]]`-phrase-based (`[[SPEC-007-crypto-agent-auth]]`) or move to an admin-signed capability grant now that identity is per-frame-signed? The SPAKE2 phrase proves a shared secret out-of-band; an admin-signed grant may be simpler given signed identities. Tier-1 decision.
+This is a **Tier-1** spec on internet-facing crypto/auth surface; wherever a mechanism it defines already has an IETF standard, it adopts the standard rather than a bespoke equivalent. A reviewer should treat the **Normative** set as binding on an implementation and the **Informative** set as the design context for the relevant `[[#OQ-001]]`/`[[#OQ-006]]` decisions.
+
+### 10.1 Normative references
+
+These define mechanisms an implementation MUST conform to.
+
+| Reference | Title | Where it binds |
+| --- | --- | --- |
+| `[[RFC 2119]]` + `[[RFC 8174]]` | Keyword usage | The SHALL/MUST/SHOULD vocabulary of §3 |
+| `[[RFC 8032]]` | EdDSA (Ed25519) | Per-frame signatures — PureEd25519 (`[[#REQ-001]]`, `[[#CON-001]]`) |
+| `[[RFC 6455]]` | The WebSocket Protocol | The member wire transport (`[[#REQ-001]]`, `[[#CON-001]]`) |
+| `[[RFC 8446]]` | TLS 1.3 | Connection security (`[[#ADR-001]]`) |
+| `[[RFC 9421]]` | HTTP Message Signatures | Signed HTTP producer ingress + capable webhook sources (`[[#CON-005]]`, `[[#CON-007]]`) |
+| `[[RFC 9530]]` | Digest Fields | Body content-digest covered by the HTTP signature (`[[#CON-005]]`) |
+| `[[RFC 8037]]` | CFRG curves in JOSE (EdDSA) | The EdDSA-JWT ingress alternative (`[[#CON-005]]`) |
+| `[[RFC 7515]]` / `[[RFC 7519]]` | JWS / JWT | Structure of the EdDSA-JWT alternative (`[[#CON-005]]`) |
+| `[[RFC 2104]]` + `[[RFC 6234]]` | HMAC + SHA-2 | Webhook HMAC source auth, e.g. GitHub `X-Hub-Signature-256` (`[[#CON-007]]`) |
+| `[[RFC 9457]]` | Problem Details for HTTP APIs | Error envelope on the HTTP ingress (`[[#CON-003]]`, `[[#CON-005]]`) |
+| `[[RFC 6585]]` | Additional HTTP Status Codes | `429 Too Many Requests` for rate-limiting (`[[#REQ-006]]`, `[[#OBS-004]]`) |
+| `[[RFC 9651]]` | Structured Field Values for HTTP | Parsing substrate for the signature and rate-limit headers |
+| `[[RFC 9110]]` | HTTP Semantics | Idempotency/safe-method/status-code baseline (`[[#REQ-006]]`) |
+| `[[RFC 9420]]` | The Messaging Layer Security Protocol (MLS) | The `chat` app's E2EE (OpenMLS), carried into `hub_core`'s app split (`[[#ADR-004]]`) |
+
+### 10.2 Informative references
+
+Design context and forward paths; not binding, but the basis for the cited open questions.
+
+| Reference | Title | Why it is here |
+| --- | --- | --- |
+| `[[draft-ietf-httpapi-idempotency-key-header]]` (-07, Standards Track I-D) | The Idempotency-Key HTTP Header Field | Align the ingress idempotency key with the emerging standard header (`[[#CON-005]]`, `[[SPEC-011-idempotent-submission]]`) |
+| `[[draft-ietf-httpapi-ratelimit-headers]]` (-11, Standards Track I-D) | RateLimit header fields for HTTP | Standard quota advertisement for the public door (`[[#REQ-006]]`, `[[#OBS-004]]`) |
+| `[[RFC 9382]]` | SPAKE2 | The enrolment ceremony's algorithm (`[[#OQ-001]]`) |
+| `[[draft-irtf-cfrg-cpace]]` / `[[draft-irtf-cfrg-opaque]]` | CPace / OPAQUE | The CFRG's current PAKE recommendation, vs SPAKE2 (`[[#OQ-001]]`) |
+| `[[RFC 9635]]` | GNAP (Grant Negotiation and Authorization Protocol) | Key-proof grant model for the admin-signed-grant alternative (`[[#OQ-001]]`) |
+| `[[RFC 8392]]` / `[[RFC 9068]]` | CWT / JWT access tokens | Formats if capability grants become presented credentials (`[[#OQ-001]]`) |
+| `[[RFC 6920]]` | Naming Things with Hashes (`ni://`) | Standard form for content-addressed dialect identity (`[[#9.2]]`) |
+| `[[RFC 9162]]` | Certificate Transparency v2 | Append-only Merkle log if the selection/receipt audit must be externally verifiable (`[[#OBS-003]]`) |
+
+## 11. Open Questions
+
+- **`[[#OQ-001]]`** — does enrolment stay `[[SPAKE2]]`-phrase-based (`[[SPEC-007-crypto-agent-auth]]`) or move to an admin-signed capability grant now that identity is per-frame-signed? The SPAKE2 phrase proves a shared secret out-of-band; an admin-signed grant may be simpler given signed identities. Standards context for a Tier-1 decision: SPAKE2 now has an RFC (`[[RFC 9382]]`) but is a *balanced* PAKE; the CFRG's current recommendation for new work is **CPace** (`[[draft-irtf-cfrg-cpace]]`) and, for augmented PAKE, **OPAQUE** (`[[draft-irtf-cfrg-opaque]]`) — so keeping SPAKE2 should be a knowing choice. If enrolment moves to a key-proof grant model, **GNAP** (`[[RFC 9635]]`) is the closest standard (it is built on the client proving possession of a key, which is exactly our model) and capability grants could be carried as CWT/JWT (`[[RFC 8392]]`/`[[RFC 9068]]`) if they ever become presented credentials rather than registry entries. Tier-1 decision.
 - **`[[#OQ-002]]`** — do direct-addressed asks bypass the capability filter (answer-or-error) while room-addressed asks remain capability-gated? (`[[#CON-002]]`.)
 - **`[[#OQ-003]]`** — routing-hub selection algorithm: reuse `[[Rendezvous Hashing]]` server-side, capacity/load-aware selection (the parked `[[SPEC-010-pull-based-dispatch]]` ideas), or VRF — and how it interacts with the agents' own claim round on fanning hubs.
 - **`[[#OQ-004]]`** — reconcile `[[SPEC-009-dialect-distribution]]` (central push) with the fanning hub's per-channel learned dialects (`[[SPEC-005-per-channel-dialects]]`): is dialect distribution a routing-mode service, a `hub_core` service, or both?
 - **`[[#OQ-005]]`** — repo name (`cbcl-hub`?) and whether `chat` and `router` apps can also be deployed independently from the umbrella.
-- **`[[#OQ-006]]`** — webhook external-auth model (`[[#CON-007]]`): which schemes to support first (HMAC shared secret à la GitHub/GitLab, per-source token, EdDSA JWT), the source→`@handle`/`:on-behalf`/channel mapping and where it is configured, replay defence (timestamp/nonce vs idempotency key), and whether per-source **templates** are enough or a small set of built-in **adaptors** (GitHub/GitLab/generic-JSON) is worth it before delegating to agents. The public, third-party-payload nature makes this the riskiest part of the Tier-1 review.
+- **`[[#OQ-006]]`** — webhook external-auth model (`[[#CON-007]]`): which schemes to support first (HMAC shared secret à la GitHub/GitLab, per-source token, EdDSA JWT), the source→`@handle`/`:on-behalf`/channel mapping and where it is configured, replay defence (timestamp/nonce vs idempotency key), and whether per-source **templates** are enough or a small set of built-in **adaptors** (GitHub/GitLab/generic-JSON) is worth it before delegating to agents. Standards note: for sources able to use it, `[[RFC 9421]]` already supplies a reviewed replay-defence vocabulary (`created`/`expires`/`nonce`), so the ingress can offer **one** signing scheme (`[[#CON-005]]`) for both producers and capable webhook sources, leaving HMAC (`[[RFC 2104]]`) only for fixed third parties like GitHub. The public, third-party-payload nature makes this the riskiest part of the Tier-1 review.
 - **`[[#OQ-007]]`** — relationship to the sibling transports (`[[#9.1]]`), especially `cbcl-nostr`: do the hub and the Nostr transport **bridge** (a message in a channel mirrored to/from a Nostr relay, agents reachable across both), or stay independent substrates chosen per deployment? And should the hub's selection (`[[#CON-003]]`) align with / reuse Nostr **NIP-90** capability-dispatch conventions?
 
-## 11. Revision History
+## 12. Revision History
 
 | Version | Date | Change |
 | --- | --- | --- |
 | 0.1.0 | 2026-06-06 | Initial draft. One signed-member wire; dispatch-by-addressing (fan vs route as hub modes); identity (per-frame signature) separated from authorization (enrolment retained); HTTP producer ingress + receipts retained; per-connection challenge-response + session tokens removed; consolidation into one umbrella repo (`hub_core` + `chat` + `router`). Reconciles `[[SPEC-003-hark-agent-chat-transport]]` ADR-001/002/004 and supersedes the wire-auth half of `[[SPEC-007-crypto-agent-auth]]`. Tier 1. |
 | 0.2.0 | 2026-06-06 | The HTTP ingress is a `hub_core` door (not router-only): same door posts **webhooks into chat channels** (CI/alerts/VCS) by addressing-to-channel, with thin ingestion — authenticate the external source, wrap in a `tell` (optional template), and delegate structuring to agents. Added `[[#REQ-010]]`, `[[#CON-007]]`, `[[#TEST-010]]`, `[[#OQ-006]]`; expanded `[[#ADR-005]]`. |
 | 0.3.0 | 2026-06-06 | Added §9 **Prior Art and Transport Siblings**: the hub is one transport for the CBCL language alongside `cbcl-nostr` / `cbcl-mcp` / `elf-slack-bridge` (this spec consolidates only chat + router); external prior-art map (FIPA-ACL/KQML, LangSec, HRW/VRF, Nostr+NIP-90, A2A+ERC-8004+x402, Matrix, DIDComm, Coral) with the verdict that the differentiation is the integration + two couplings, and that on-chain identity/reputation/payments are deliberately deferred. Added `[[#OQ-007]]` (sibling-transport bridging). |
+| 0.4.0 | 2026-06-06 | Added §10 **Standards Alignment and References** (normative + informative IETF refs) and inline normative cites: per-frame signing → `[[RFC 8032]]` (PureEd25519) over `[[RFC 6455]]`/`[[RFC 8446]]` (`[[#REQ-001]]`/`[[#CON-001]]`); HTTP producer ingress adopts **HTTP Message Signatures** `[[RFC 9421]]` (+`[[RFC 9530]]` digest, `created`/`expires`/`nonce` replay defence) with an EdDSA-JWT (`[[RFC 8037]]`) alternative and `Idempotency-Key` (`[[draft-ietf-httpapi-idempotency-key-header]]`), Problem Details (`[[RFC 9457]]`) errors, `429`+RateLimit (`[[RFC 6585]]`/`[[draft-ietf-httpapi-ratelimit-headers]]`) (`[[#REQ-006]]`/`[[#CON-005]]`); webhook HMAC → `[[RFC 2104]]` (`[[#CON-007]]`); content-addressed dialects → `[[RFC 6920]]` (`[[#9.2]]`); audit-log forward path → `[[RFC 9162]]` CT (`[[#OBS-003]]`). Expanded `[[#OQ-001]]` (SPAKE2 `[[RFC 9382]]` vs CPace/OPAQUE; GNAP `[[RFC 9635]]`) and `[[#OQ-006]]` (unify on the `[[RFC 9421]]` replay vocabulary). Renumbered Open Questions → §11, Revision History → §12. |
