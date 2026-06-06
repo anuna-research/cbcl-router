@@ -1,0 +1,815 @@
+;; ============================================================================
+;; Plan: SPEC-012 Unified Signed-Member Protocol — implementation coordination
+;; ----------------------------------------------------------------------------
+;; Tracks the work of migrating cbcl-router onto the unified signed-member wire
+;; and consolidating the two hubs, as specified in:
+;;   cbcl-router/specs/SPEC-012-signed-member-protocol.md
+;;
+;; This is a TIER-1 change (cryptography + authentication core). Per the spec's
+;; AI Trust tier, cross-model adversarial review AND a human security/crypto
+;; domain expert sign-off are REQUIRED *before* implementation. Those gates are
+;; modelled as slice-0 tasks that every implementation task depends on.
+;;
+;; Sliced per the spec's §8 Migration and Consolidation Plan:
+;;   Slice 0: Tier-1 pre-implementation gates (review + human sign-off + 2 OQs).
+;;   Slice 1: Router WS-agent wire → signed-member (REQ-001/009/002). *Prereq.*
+;;   Slice 2: Dispatch-by-addressing + receipts/exactly-once (REQ-003/004/005/007).
+;;   Slice 3: Signed HTTP producer ingress (REQ-006).
+;;   Slice 4: Webhook → channel ingestion (REQ-010). Router-side mint only;
+;;            channel fan depends on the chat app (slice 5, cross-repo).
+;;   Slice 5: hub_core extraction + umbrella consolidation (ADR-004). CROSS-REPO.
+;;   Slice 6: Collapse hark to one transport (REQ-008). LIVES IN hark REPO.
+;;   X-cut:   Observability (OBS-001..004) + Tier-1 crypto fuzz + final review.
+;;
+;; Slices 5 and 6 touch cbcl-chat and hark, which are not in this repository.
+;; Their tasks gate on (given umbrella-repo-available) / (given hark-repo-available),
+;; neither of which is asserted here — so they surface as not-ready (blocked on a
+;; missing precondition) rather than being silently dropped.
+;; ============================================================================
+
+(meta plan
+  (id "IMPL-012")
+  (title "SPEC-012 Unified Signed-Member Protocol Implementation")
+  (version "0.1.0")
+  (status "active")
+  (created "2026-06-06")
+  (author "agent:hugo")
+  (description
+    "Migrate cbcl-router onto the unified signed-member wire (per-frame Ed25519 "
+    "signatures, RFC 8032 PureEd25519) replacing per-connection challenge-response "
+    "and session tokens; retain SPAKE2 enrolment as the authorization layer; add "
+    "dispatch-by-addressing with hub-side receipts/exactly-once; sign the HTTP "
+    "producer ingress (RFC 9421); add webhook→channel ingestion; then consolidate "
+    "into one umbrella repo and collapse hark to one transport. TIER-1: gated on "
+    "cross-model adversarial review and human security sign-off before any code."))
+
+;; ----------------------------------------------------------------------------
+;; Agents
+;;   hugo     — implementation
+;;   reviewer — cross-model adversarial review (fresh context)
+;;   security — human security/cryptography domain expert (Tier-1 sign-off)
+;; ----------------------------------------------------------------------------
+(given agent-hugo-available)
+(given agent-reviewer-available)
+(given agent-security-available)
+
+;; ----------------------------------------------------------------------------
+;; Cross-repo availability gates (intentionally NOT asserted in this repo).
+;; Asserting these (in the umbrella / hark repos) unlocks slices 5 and 6.
+;; ----------------------------------------------------------------------------
+;; (given umbrella-repo-available)   ;; <- assert when the umbrella repo exists
+;; (given hark-repo-available)       ;; <- assert when working in the hark repo
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 0: Tier-1 pre-implementation gates
+;; ----------------------------------------------------------------------------
+(given task-resolve-oq-enrolment)
+(given task-resolve-oq-addressing)
+(given task-tier1-design-review)
+(given task-tier1-human-security-signoff)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 1: router WS-agent wire → signed-member
+;; ----------------------------------------------------------------------------
+(given task-signed-frame-codec)
+(given task-per-frame-verify-ws)
+(given task-hello-key-binding)
+(given task-decouple-authz-from-wire)
+(given task-remove-challenge-response)
+(given task-slice-1-tests)
+(given task-slice-1-review)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 2: dispatch-by-addressing + receipts
+;; ----------------------------------------------------------------------------
+(given task-optional-dialects-advert)
+(given task-selection-algorithm)
+(given task-routing-readdress)
+(given task-receipts-exactly-once)
+(given task-no-handler-error-model)
+(given task-slice-2-tests)
+(given task-slice-2-adversarial-review)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 3: signed HTTP producer ingress
+;; ----------------------------------------------------------------------------
+(given task-http-message-signatures)
+(given task-eddsa-jwt-alt)
+(given task-idempotency-key-header)
+(given task-problem-details-errors)
+(given task-rate-limit-headers)
+(given task-http-replay-defense)
+(given task-slice-3-tests)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 4: webhook → channel ingestion
+;; ----------------------------------------------------------------------------
+(given task-webhook-source-config)
+(given task-webhook-hmac-auth)
+(given task-webhook-on-behalf-mint)
+(given task-webhook-payload-bounds)
+(given task-slice-4-tests)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 5: hub_core extraction + consolidation (CROSS-REPO)
+;; ----------------------------------------------------------------------------
+(given task-extract-hub-core)
+(given task-rehome-chat-router-apps)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — slice 6: collapse hark to one transport (hark REPO)
+;; ----------------------------------------------------------------------------
+(given task-hark-one-transport)
+
+;; ----------------------------------------------------------------------------
+;; Tasks — cross-cutting: observability + Tier-1 fuzz + final review
+;; ----------------------------------------------------------------------------
+(given task-obs-signature-verify)
+(given task-obs-exactly-once-violations)
+(given task-obs-routing-latency)
+(given task-obs-http-ingress)
+(given task-crypto-fuzz-property)
+(given task-final-tier1-adversarial-review)
+
+;; ============================================================================
+;; Task metadata
+;; ============================================================================
+
+;; --- slice 0: Tier-1 gates ---------------------------------------------------
+
+(meta task-resolve-oq-enrolment
+  (description "Resolve OQ-001: does enrolment stay SPAKE2-phrase-based (RFC 9382) or move to an admin-signed capability grant now identity is per-frame-signed? Weigh CPace/OPAQUE (CFRG current rec) and GNAP (RFC 9635) key-proof grants; record decision + rationale.")
+  (acceptance "An ADR or spec amendment records the chosen enrolment mechanism with rationale referencing RFC 9382 / CPace / OPAQUE / GNAP. Tier-1 decision signed off by security agent.")
+  (validates "OQ-001 ADR-003"))
+
+(meta task-resolve-oq-addressing
+  (description "Resolve OQ-002: do direct-addressed asks bypass the capability filter (answer-or-error) while room-addressed asks stay capability-gated? Pin down CON-002 semantics.")
+  (acceptance "CON-002 has a definite, testable answer recorded; TEST-003 expectations derive from it.")
+  (validates "OQ-002 CON-002"))
+
+(meta task-tier1-design-review
+  (description "Cross-model adversarial review of the SPEC-012 design BEFORE implementation: per-frame signing scheme, identity≠authorization split, dispatch-by-addressing, HTTP signature scheme, webhook on-behalf minting. Record the synthesis trajectory per PROTO-001.")
+  (acceptance "Fresh-context reviewing model produces no blocking findings on the design; convergence signal reached; trajectory recorded.")
+  (validates "PROTO-001 AI-Trust-Tier-1"))
+
+(meta task-tier1-human-security-signoff
+  (description "Human security/cryptography domain expert reviews and signs off the design and the slice-1 wire change. REQUIRED by the spec's Tier-1 tier before implementation lands.")
+  (acceptance "Named human expert sign-off recorded against the design and the slice-1 plan. This is a human gate, not an agent gate.")
+  (validates "PROTO-001 AI-Trust-Tier-1"))
+
+;; --- slice 1: signed-member wire ---------------------------------------------
+
+(meta task-signed-frame-codec
+  (description "Implement the signed-member frame codec: len(4) ‖ payload ‖ sig(64), where sig is a 64-byte PureEd25519 signature (RFC 8032) over payload. Pure encode/decode; seeds the hub_core codec. Mirror cbcl-chat's working signed-member implementation.")
+  (acceptance "Pure codec round-trips frames; rejects malformed length prefixes and short signatures; property-tested. No Ed25519ph.")
+  (validates "REQ-001 CON-001")
+  (artefact "apps/cbcl_router/src/cbcl-signed-frame.lfe"))
+
+(meta task-per-frame-verify-ws
+  (description "In cbcl-agent-ws, verify EVERY inbound frame's PureEd25519 signature over its canonical payload and reconcile against the message :from (SPEC-001 CON-006). Reject unsigned/forged frames. Keep one WS = one process model.")
+  (acceptance "TEST-001 positive+negative: signed frame admitted, unsigned/forged frame rejected, no challenge-response occurs. p95 verify ≤ 1ms (NFR-001).")
+  (validates "REQ-001 CON-001 NFR-001")
+  (artefact "apps/cbcl_router/src/cbcl-agent-ws.lfe"))
+
+(meta task-hello-key-binding
+  (description "Bind the hello's :key (ed25519 pub, b64) to the connection identity and reconcile all subsequent frames' :from against it. Permit the optional :dialects field on hello (parsed here; consumed by slice 2).")
+  (acceptance "hello establishes the connection's verifying key; a frame whose :from/sig does not reconcile to it is rejected. :dialects parsed without error when absent or present.")
+  (validates "REQ-001 REQ-005 CON-001 CON-004")
+  (artefact "apps/cbcl_router/src/cbcl-agent-ws.lfe"))
+
+(meta task-decouple-authz-from-wire
+  (description "Keep the SPAKE2 enrolment + capability-grant registry (auth_shell enrollment/capability/registry/admin) as the AUTHORIZATION layer, decoupled from wire auth. Routing hub checks identity against the authz registry at join/advertise/dispatch (CON-006). TOFU admission grants NO routing-hub capability.")
+  (acceptance "TEST-002: an identity-valid but UNauthorized identity verifies its signature yet is refused capability and routed asks. Authz check is invoked at join, advertise, and dispatch.")
+  (validates "REQ-002 CON-006")
+  (artefact "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-registry.lfe"))
+
+(meta task-remove-challenge-response
+  (description "Remove per-connection challenge-response, session tokens, and bearer-token connection auth from the agent wire (REQ-009). Retire challenge-store/session-token from the wire path; retain SPAKE2 enrolment ONLY as out-of-band authz onboarding. Remove the legacy unsigned router frames.")
+  (acceptance "TEST-009: grep/integration guard confirms no challenge-response or session-token code path on the agent wire; SPAKE2 survives only as enrolment. Legacy unsigned frames gone.")
+  (validates "REQ-009")
+  (artefact "apps/cbcl_router/src/cbcl-agent-ws.lfe"))
+
+(meta task-slice-1-tests
+  (description "Test harness for the signed-member wire: TEST-001 (signed vs forged), TEST-002 (identity≠authorization), TEST-009 (removed surface). Negative-heavy.")
+  (acceptance "TEST-001, TEST-002, TEST-009 green. Negative cases (forged sig, sig substitution, unsigned frame, unauthorized identity) all rejected.")
+  (validates "REQ-001 REQ-002 REQ-009")
+  (artefact "apps/cbcl_router/test/cbcl-signed-member-wire-tests.lfe"))
+
+(meta task-slice-1-review
+  (description "Cross-model review of slice 1: codec, per-frame verify, :from reconciliation, authz decoupling, removed surface. Tier-1 (auth core).")
+  (acceptance "Reviewing agent in fresh context produces no blocking findings; convergence signal reached.")
+  (validates "PROTO-001 AI-Trust-Tier-1"))
+
+;; --- slice 2: dispatch-by-addressing -----------------------------------------
+
+(meta task-optional-dialects-advert
+  (description "Routing hub records the (authorized) :dialects advertisement into its selection registry (CON-004); a fanning hub ignores it. An agent advertising an UNauthorized dialect is refused that grant (REQ-005), not necessarily the connection.")
+  (acceptance "TEST-005: routing hub honours :dialects; unauthorized advertisement refused; fanning-hub path ignores the field.")
+  (validates "REQ-005 CON-004")
+  (artefact "apps/cbcl_router/src/cbcl-agent-registry.lfe"))
+
+(meta task-selection-algorithm
+  (description "Routing-hub selection: pick one authorized capable agent from the registry given a room-addressed ask. Choose algorithm per OQ-003 (rendezvous/HRW, capacity-aware, or VRF); deterministic-given-state or explicitly randomised; record the decision for audit.")
+  (acceptance "Selection picks exactly one authorized capable agent; decision recorded for audit (OBS-003); ≤ 50ms p95 for ≤1000 agents (NFR-002).")
+  (validates "REQ-004 CON-003 NFR-002 OQ-003")
+  (artefact "apps/cbcl_router/src/cbcl-dispatcher.lfe"))
+
+(meta task-routing-readdress
+  (description "Deliver a room-addressed ask RE-ADDRESSED to the chosen agent so exactly one agent receives it. The hark responder's self-addressed fast-path (answers directly) is the consuming side (lives in hark).")
+  (acceptance "TEST-004: a room-addressed ask reaches exactly one capable authorized agent re-addressed to it.")
+  (validates "REQ-004 CON-003")
+  (artefact "apps/cbcl_router/src/cbcl-dispatcher.lfe"))
+
+(meta task-receipts-exactly-once
+  (description "Hub-side hard exactly-once for routed asks: open a lease + receipt on dispatch; redispatch to the next candidate on lease expiry without reply; correlate the eventual reply to the receipt; idempotent producer resubmission (SPEC-011). Agents need NO exactly-once logic.")
+  (acceptance "TEST-007: routed ask delivered once; silent agent triggers lease redispatch; producer never sees double-execution; resubmission idempotent.")
+  (validates "REQ-007 CON-003")
+  (artefact "apps/cbcl_router/src/cbcl-dispatcher.lfe"))
+
+(meta task-no-handler-error-model
+  (description "CON-003 error model: no capable authorized agent ⇒ structured no-handler result to the asker (Problem Details RFC 9457 over HTTP); lease exhaustion ⇒ failure receipt.")
+  (acceptance "TEST-004 zero-agent case yields a structured no-handler result; lease exhaustion yields a failure receipt.")
+  (validates "REQ-004 REQ-007 CON-003"))
+
+(meta task-slice-2-tests
+  (description "Test harness for dispatch-by-addressing: TEST-004 (exactly-one + zero-agent), TEST-005 (advertisement), TEST-007 (exactly-once + lease redispatch). TEST-003 (responder addressing) lives in hark.")
+  (acceptance "TEST-004, TEST-005, TEST-007 green; exactly-once property suite exercises silent-agent and double-submit sequences.")
+  (validates "REQ-004 REQ-005 REQ-007")
+  (artefact "apps/cbcl_router/test/cbcl-dispatch-addressing-tests.lfe"))
+
+(meta task-slice-2-adversarial-review
+  (description "Fresh-context agent attempts to provoke exactly-once violations (double-delivery/double-execution) and selection-authz bypass. Tier-1 adversarial review.")
+  (acceptance "Convergence signal reached; OBS-002 exactly-once violations stay zero under the adversary's sequences.")
+  (validates "PROTO-001 AI-Trust-Tier-1 OBS-002"))
+
+;; --- slice 3: signed HTTP producer ingress -----------------------------------
+
+(meta task-http-message-signatures
+  (description "Authenticate POST /ingress with HTTP Message Signatures (RFC 9421, ed25519). Covered components SHALL include method, target URI, and a content digest (RFC 9530) of the body; signature params carry created, expires, keyid, nonce. Replaces bearer auth on the ingress.")
+  (acceptance "TEST-006: a correctly-signed producer ask is accepted; a request with a bad/absent signature, missing digest, or expired/replayed params is refused.")
+  (validates "REQ-006 CON-005")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-eddsa-jwt-alt
+  (description "Accept an EdDSA JWT alternative on the ingress (alg: EdDSA, crv: Ed25519; RFC 8037/7515/7519) as an alternative to the RFC 9421 signature.")
+  (acceptance "A valid EdDSA JWT is accepted on the ingress; a wrong-alg or expired JWT is refused.")
+  (validates "REQ-006 CON-005")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-idempotency-key-header
+  (description "Honour an Idempotency-Key request header (draft-ietf-httpapi-idempotency-key-header) for the ingress, wired to the SPEC-011 receipt/idempotency machinery.")
+  (acceptance "Resubmission with the same Idempotency-Key returns the same receipt and does not re-dispatch (idempotent).")
+  (validates "REQ-006 CON-005")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-problem-details-errors
+  (description "Emit RFC 9457 Problem Details for all ingress error responses (auth, rate-limit, no-handler, bad request).")
+  (acceptance "Each error path returns a well-formed application/problem+json (or CBCL equivalent) object with type/title/status/detail.")
+  (validates "REQ-006 CON-003 CON-005")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-rate-limit-headers
+  (description "Rate-limit the public ingress: 429 (RFC 6585) on over-rate, quota advertised per draft-ietf-httpapi-ratelimit-headers. Reuse auth_shell rate-limiter.")
+  (acceptance "Over-rate burst returns 429 with RateLimit headers; under-rate passes; OBS-004 rate-limit rate exported.")
+  (validates "REQ-006 OBS-004")
+  (artefact "apps/cbcl_router/src/auth_shell/cbcl-auth-shell-rate-limiter.lfe"))
+
+(meta task-http-replay-defense
+  (description "Replay defence for the ingress signature: enforce created/expires window and a single-use nonce store; reject replayed requests.")
+  (acceptance "A replayed (same nonce) or out-of-window request is refused; nonce store bounded and TTL'd.")
+  (validates "REQ-006 CON-005")
+  (artefact "apps/cbcl_router/src/cbcl-ingress-handler.lfe"))
+
+(meta task-slice-3-tests
+  (description "Test harness for the signed HTTP ingress: TEST-006 (signed dispatch + receipt; unsigned/over-rate refused; idempotent resubmission) plus replay across the ingress.")
+  (acceptance "TEST-006 green; replay/substitution negative cases refused.")
+  (validates "REQ-006")
+  (artefact "apps/cbcl_router/test/cbcl-signed-ingress-tests.lfe"))
+
+;; --- slice 4: webhook → channel ingestion ------------------------------------
+
+(meta task-webhook-source-config
+  (description "Configured webhook source model {id, auth, handle, channel, template?} and ingress path mapping (CON-007). Where the source→handle/channel mapping is configured per OQ-006.")
+  (acceptance "A configured source resolves id → auth + handle + channel (+ optional template); an unconfigured source → 404/401.")
+  (validates "REQ-010 CON-007 OQ-006")
+  (artefact "apps/cbcl_router/src/cbcl-webhook-source.lfe"))
+
+(meta task-webhook-hmac-auth
+  (description "Verify the webhook request by the source's scheme — start with HMAC-SHA-256 (RFC 2104), e.g. GitHub X-Hub-Signature-256 — NOT a CBCL signature (the source is not a CBCL identity). EdDSA-JWT / RFC 9421 schemes reuse slice-3 verifiers.")
+  (acceptance "A valid HMAC passes; a bad/missing signature mints NO message and returns 4xx (TEST-010 negative).")
+  (validates "REQ-010 CON-007")
+  (artefact "apps/cbcl_router/src/cbcl-webhook-source.lfe"))
+
+(meta task-webhook-on-behalf-mint
+  (description "Mint (tell <channel> \"<text>\" :from <handle> :on-behalf \"<source-ref>\") where text is the templated summary or size-bounded payload, and the hub signs it with its key (auth_shell router-keypair) for <handle> — the on-behalf trusted-translator pattern. NO per-source payload parsers. Channel FAN requires the chat app (slice 5).")
+  (acceptance "Router mints a hub-signed, reconcilable on-behalf tell; optional per-source template formats the text. (Actual fan-to-channel verified once the chat app is present.)")
+  (validates "REQ-010 CON-007")
+  (artefact "apps/cbcl_router/src/cbcl-webhook-source.lfe"))
+
+(meta task-webhook-payload-bounds
+  (description "Bound webhook payload size; oversized payloads are rejected/truncated per policy.")
+  (acceptance "TEST-010: an oversized payload is bounded; an over-rate burst is throttled.")
+  (validates "REQ-010 CON-007"))
+
+(meta task-slice-4-tests
+  (description "Test harness for webhook ingestion: TEST-010 (valid HMAC → hub-signed on-behalf tell; bad/missing sig → no message + 4xx; over-rate throttled; oversized bounded).")
+  (acceptance "TEST-010 green for the router-side mint; channel-landing assertion deferred to the chat app integration.")
+  (validates "REQ-010")
+  (artefact "apps/cbcl_router/test/cbcl-webhook-ingestion-tests.lfe"))
+
+;; --- slice 5: hub_core extraction + consolidation (CROSS-REPO) ----------------
+
+(meta task-extract-hub-core
+  (description "CROSS-REPO. Extract hub_core (signed-member transport, frame codec, cbcl_erl, crypto, identity, CBCL handling) from cbcl-chat's WORKING signed-member implementation; structure the umbrella as hub_core + chat + router apps (ADR-004). Router is the home (holds dispatch/receipts/authz/rate-limit/HTTP ingress).")
+  (acceptance "One rebar3 umbrella builds hub_core + chat + router; chat's rooms/E2EE/MLS do not entangle router's dispatch/auth; slice 1–4 router code re-homed onto hub_core's transport.")
+  (validates "REQ-008 ADR-004 OQ-005")
+  (artefact "umbrella:apps/hub_core"))
+
+(meta task-rehome-chat-router-apps
+  (description "CROSS-REPO. Re-home cbcl-chat and cbcl-router as apps on hub_core in the umbrella; resolve OQ-005 (repo name cbcl-hub?, independent deployability of chat/router apps).")
+  (acceptance "Both apps build and test from one repo; fan-vs-route and WS-vs-HTTP are deployment configuration, not separate products.")
+  (validates "ADR-004 OQ-005"))
+
+;; --- slice 6: collapse hark to one transport (hark REPO) ----------------------
+
+(meta task-hark-one-transport
+  (description "LIVES IN hark REPO. Collapse hark to ONE agent transport (the signed-member wire); delete the separate router transport (token/codec/heartbeat) and the chat-vs-router split; responder implements REQ-003 addressing (self-addressed → answer directly; room-addressed → claim round). recv/reply/emit surface unchanged.")
+  (acceptance "TEST-008 (in hark): one transport drives both a fanning hub (two-agent case elects one) and a routing hub (answers the directly-addressed ask). TEST-003 responder addressing green.")
+  (validates "REQ-008 REQ-003 CON-002")
+  (artefact "hark:transport"))
+
+;; --- cross-cutting: observability + fuzz + final review ----------------------
+
+(meta task-obs-signature-verify
+  (description "OBS-001: per-frame signature verify count + failure rate (histogram for NFR-001).")
+  (acceptance "Metrics endpoint serves the verify count/failure-rate histogram; NFR-001 p95 ≤1ms measurable from it.")
+  (validates "OBS-001 NFR-001"))
+
+(meta task-obs-exactly-once-violations
+  (description "OBS-002: routed-ask exactly-once violations (double-delivery/double-execution) — should be zero.")
+  (acceptance "Counter exported; stays zero across slice-2 adversarial sequences.")
+  (validates "OBS-002"))
+
+(meta task-obs-routing-latency
+  (description "OBS-003: routing selection latency histogram + the selection decision log (audit). Note CT v2 (RFC 9162) as the forward path if the log must become externally verifiable.")
+  (acceptance "Latency histogram + selection decision log exported; NFR-002 p95 ≤50ms measurable.")
+  (validates "OBS-003 NFR-002"))
+
+(meta task-obs-http-ingress
+  (description "OBS-004: HTTP-ingress auth-reject + rate-limit + idempotent-hit rates.")
+  (acceptance "All three series exported under the ingress namespace.")
+  (validates "OBS-004"))
+
+(meta task-crypto-fuzz-property
+  (description "Tier-1 crypto fuzz/property suite: per-frame verify, malformed/forged frames, signature substitution, replay across the HTTP ingress. Coverage-guided, long-running.")
+  (acceptance "Fuzzer runs ≥30 min producing zero verify-and-pass on malformed/forged inputs; signature-substitution and replay sequences all rejected.")
+  (validates "REQ-001 REQ-006 PROTO-001 AI-Trust-Tier-1")
+  (artefact "apps/cbcl_router/test/cbcl-signed-member-fuzz-tests.lfe"))
+
+(meta task-final-tier1-adversarial-review
+  (description "Final cross-model adversarial review of the whole migration + a confirming human security pass. Records the synthesis trajectory per PROTO-001.")
+  (acceptance "Convergence signal reached across the integrated change; human security confirmation recorded; no blocking findings.")
+  (validates "PROTO-001 AI-Trust-Tier-1"))
+
+;; ============================================================================
+;; Readiness rules
+;; ----------------------------------------------------------------------------
+;; Tier-1 gate: every implementation task (slice 1+) depends on the design
+;; review AND the human security sign-off. Slice ordering is causal.
+;; ============================================================================
+
+;; --- slice 0: gates ----------------------------------------------------------
+(normally r-ready-resolve-oq-enrolment        task-resolve-oq-enrolment        ready-resolve-oq-enrolment)
+(normally r-ready-resolve-oq-addressing        task-resolve-oq-addressing        ready-resolve-oq-addressing)
+(normally r-ready-tier1-design-review          task-tier1-design-review          ready-tier1-design-review)
+(normally r-ready-tier1-human-security-signoff
+  (and task-tier1-human-security-signoff completed-tier1-design-review)
+  ready-tier1-human-security-signoff)
+
+;; --- slice 1 (gated on both Tier-1 gates) ------------------------------------
+(normally r-ready-signed-frame-codec
+  (and task-signed-frame-codec
+       completed-tier1-design-review
+       completed-tier1-human-security-signoff)
+  ready-signed-frame-codec)
+
+(normally r-ready-per-frame-verify-ws
+  (and task-per-frame-verify-ws completed-signed-frame-codec)
+  ready-per-frame-verify-ws)
+
+(normally r-ready-hello-key-binding
+  (and task-hello-key-binding completed-per-frame-verify-ws)
+  ready-hello-key-binding)
+
+(normally r-ready-decouple-authz-from-wire
+  (and task-decouple-authz-from-wire completed-hello-key-binding)
+  ready-decouple-authz-from-wire)
+
+(normally r-ready-remove-challenge-response
+  (and task-remove-challenge-response completed-decouple-authz-from-wire)
+  ready-remove-challenge-response)
+
+(normally r-ready-slice-1-tests
+  (and task-slice-1-tests completed-remove-challenge-response)
+  ready-slice-1-tests)
+
+(normally r-ready-slice-1-review
+  (and task-slice-1-review completed-slice-1-tests)
+  ready-slice-1-review)
+
+;; --- slice 2 (gated on slice-1 review + OQ-002 addressing decision) -----------
+(normally r-ready-optional-dialects-advert
+  (and task-optional-dialects-advert completed-slice-1-review)
+  ready-optional-dialects-advert)
+
+(normally r-ready-selection-algorithm
+  (and task-selection-algorithm
+       completed-slice-1-review
+       completed-optional-dialects-advert)
+  ready-selection-algorithm)
+
+(normally r-ready-routing-readdress
+  (and task-routing-readdress
+       completed-selection-algorithm
+       completed-resolve-oq-addressing)
+  ready-routing-readdress)
+
+(normally r-ready-receipts-exactly-once
+  (and task-receipts-exactly-once completed-routing-readdress)
+  ready-receipts-exactly-once)
+
+(normally r-ready-no-handler-error-model
+  (and task-no-handler-error-model completed-routing-readdress)
+  ready-no-handler-error-model)
+
+(normally r-ready-slice-2-tests
+  (and task-slice-2-tests
+       completed-receipts-exactly-once
+       completed-no-handler-error-model)
+  ready-slice-2-tests)
+
+(normally r-ready-slice-2-adversarial-review
+  (and task-slice-2-adversarial-review completed-slice-2-tests)
+  ready-slice-2-adversarial-review)
+
+;; --- slice 3 (gated on slice-1 review) ---------------------------------------
+(normally r-ready-http-message-signatures
+  (and task-http-message-signatures completed-slice-1-review)
+  ready-http-message-signatures)
+
+(normally r-ready-eddsa-jwt-alt
+  (and task-eddsa-jwt-alt completed-http-message-signatures)
+  ready-eddsa-jwt-alt)
+
+(normally r-ready-idempotency-key-header
+  (and task-idempotency-key-header completed-http-message-signatures)
+  ready-idempotency-key-header)
+
+(normally r-ready-problem-details-errors
+  (and task-problem-details-errors completed-http-message-signatures)
+  ready-problem-details-errors)
+
+(normally r-ready-rate-limit-headers
+  (and task-rate-limit-headers completed-http-message-signatures)
+  ready-rate-limit-headers)
+
+(normally r-ready-http-replay-defense
+  (and task-http-replay-defense completed-http-message-signatures)
+  ready-http-replay-defense)
+
+(normally r-ready-slice-3-tests
+  (and task-slice-3-tests
+       completed-eddsa-jwt-alt
+       completed-idempotency-key-header
+       completed-problem-details-errors
+       completed-rate-limit-headers
+       completed-http-replay-defense)
+  ready-slice-3-tests)
+
+;; --- slice 4 (gated on slice-3 ingress door) ---------------------------------
+(normally r-ready-webhook-source-config
+  (and task-webhook-source-config completed-slice-3-tests)
+  ready-webhook-source-config)
+
+(normally r-ready-webhook-hmac-auth
+  (and task-webhook-hmac-auth completed-webhook-source-config)
+  ready-webhook-hmac-auth)
+
+(normally r-ready-webhook-on-behalf-mint
+  (and task-webhook-on-behalf-mint completed-webhook-hmac-auth)
+  ready-webhook-on-behalf-mint)
+
+(normally r-ready-webhook-payload-bounds
+  (and task-webhook-payload-bounds completed-webhook-hmac-auth)
+  ready-webhook-payload-bounds)
+
+(normally r-ready-slice-4-tests
+  (and task-slice-4-tests
+       completed-webhook-on-behalf-mint
+       completed-webhook-payload-bounds)
+  ready-slice-4-tests)
+
+;; --- slice 5 (CROSS-REPO: gated on umbrella-repo-available, not asserted) -----
+(normally r-ready-extract-hub-core
+  (and task-extract-hub-core
+       completed-slice-1-review
+       umbrella-repo-available)
+  ready-extract-hub-core)
+
+(normally r-ready-rehome-chat-router-apps
+  (and task-rehome-chat-router-apps completed-extract-hub-core)
+  ready-rehome-chat-router-apps)
+
+;; --- slice 6 (hark REPO: gated on hark-repo-available, not asserted) ----------
+(normally r-ready-hark-one-transport
+  (and task-hark-one-transport
+       completed-slice-1-review
+       hark-repo-available)
+  ready-hark-one-transport)
+
+;; --- cross-cutting observability (each rides its slice) ----------------------
+(normally r-ready-obs-signature-verify
+  (and task-obs-signature-verify completed-slice-1-tests)
+  ready-obs-signature-verify)
+
+(normally r-ready-obs-exactly-once-violations
+  (and task-obs-exactly-once-violations completed-slice-2-tests)
+  ready-obs-exactly-once-violations)
+
+(normally r-ready-obs-routing-latency
+  (and task-obs-routing-latency completed-selection-algorithm)
+  ready-obs-routing-latency)
+
+(normally r-ready-obs-http-ingress
+  (and task-obs-http-ingress completed-slice-3-tests)
+  ready-obs-http-ingress)
+
+(normally r-ready-crypto-fuzz-property
+  (and task-crypto-fuzz-property completed-slice-1-tests)
+  ready-crypto-fuzz-property)
+
+(normally r-ready-final-tier1-adversarial-review
+  (and task-final-tier1-adversarial-review
+       completed-slice-2-adversarial-review
+       completed-slice-3-tests
+       completed-slice-4-tests
+       completed-crypto-fuzz-property)
+  ready-final-tier1-adversarial-review)
+
+;; ============================================================================
+;; Assignment rules
+;;   hugo     → implementation tasks
+;;   reviewer → cross-model adversarial reviews
+;;   security → human Tier-1 sign-off
+;; Format: assign-to-TASKNAME-AGENT
+;; ============================================================================
+
+;; slice 0
+(normally r-assign-resolve-oq-enrolment           (and ready-resolve-oq-enrolment           agent-security-available) assign-to-resolve-oq-enrolment-security)
+(normally r-assign-resolve-oq-addressing          (and ready-resolve-oq-addressing          agent-hugo-available)     assign-to-resolve-oq-addressing-hugo)
+(normally r-assign-tier1-design-review            (and ready-tier1-design-review            agent-reviewer-available) assign-to-tier1-design-review-reviewer)
+(normally r-assign-tier1-human-security-signoff   (and ready-tier1-human-security-signoff   agent-security-available) assign-to-tier1-human-security-signoff-security)
+
+;; slice 1
+(normally r-assign-signed-frame-codec             (and ready-signed-frame-codec             agent-hugo-available)     assign-to-signed-frame-codec-hugo)
+(normally r-assign-per-frame-verify-ws            (and ready-per-frame-verify-ws            agent-hugo-available)     assign-to-per-frame-verify-ws-hugo)
+(normally r-assign-hello-key-binding              (and ready-hello-key-binding              agent-hugo-available)     assign-to-hello-key-binding-hugo)
+(normally r-assign-decouple-authz-from-wire       (and ready-decouple-authz-from-wire       agent-hugo-available)     assign-to-decouple-authz-from-wire-hugo)
+(normally r-assign-remove-challenge-response      (and ready-remove-challenge-response      agent-hugo-available)     assign-to-remove-challenge-response-hugo)
+(normally r-assign-slice-1-tests                  (and ready-slice-1-tests                  agent-hugo-available)     assign-to-slice-1-tests-hugo)
+(normally r-assign-slice-1-review                 (and ready-slice-1-review                 agent-reviewer-available) assign-to-slice-1-review-reviewer)
+
+;; slice 2
+(normally r-assign-optional-dialects-advert       (and ready-optional-dialects-advert       agent-hugo-available)     assign-to-optional-dialects-advert-hugo)
+(normally r-assign-selection-algorithm            (and ready-selection-algorithm            agent-hugo-available)     assign-to-selection-algorithm-hugo)
+(normally r-assign-routing-readdress              (and ready-routing-readdress              agent-hugo-available)     assign-to-routing-readdress-hugo)
+(normally r-assign-receipts-exactly-once          (and ready-receipts-exactly-once          agent-hugo-available)     assign-to-receipts-exactly-once-hugo)
+(normally r-assign-no-handler-error-model         (and ready-no-handler-error-model         agent-hugo-available)     assign-to-no-handler-error-model-hugo)
+(normally r-assign-slice-2-tests                  (and ready-slice-2-tests                  agent-hugo-available)     assign-to-slice-2-tests-hugo)
+(normally r-assign-slice-2-adversarial-review     (and ready-slice-2-adversarial-review     agent-reviewer-available) assign-to-slice-2-adversarial-review-reviewer)
+
+;; slice 3
+(normally r-assign-http-message-signatures        (and ready-http-message-signatures        agent-hugo-available)     assign-to-http-message-signatures-hugo)
+(normally r-assign-eddsa-jwt-alt                  (and ready-eddsa-jwt-alt                  agent-hugo-available)     assign-to-eddsa-jwt-alt-hugo)
+(normally r-assign-idempotency-key-header         (and ready-idempotency-key-header         agent-hugo-available)     assign-to-idempotency-key-header-hugo)
+(normally r-assign-problem-details-errors         (and ready-problem-details-errors         agent-hugo-available)     assign-to-problem-details-errors-hugo)
+(normally r-assign-rate-limit-headers             (and ready-rate-limit-headers             agent-hugo-available)     assign-to-rate-limit-headers-hugo)
+(normally r-assign-http-replay-defense            (and ready-http-replay-defense            agent-hugo-available)     assign-to-http-replay-defense-hugo)
+(normally r-assign-slice-3-tests                  (and ready-slice-3-tests                  agent-hugo-available)     assign-to-slice-3-tests-hugo)
+
+;; slice 4
+(normally r-assign-webhook-source-config          (and ready-webhook-source-config          agent-hugo-available)     assign-to-webhook-source-config-hugo)
+(normally r-assign-webhook-hmac-auth              (and ready-webhook-hmac-auth              agent-hugo-available)     assign-to-webhook-hmac-auth-hugo)
+(normally r-assign-webhook-on-behalf-mint         (and ready-webhook-on-behalf-mint         agent-hugo-available)     assign-to-webhook-on-behalf-mint-hugo)
+(normally r-assign-webhook-payload-bounds         (and ready-webhook-payload-bounds         agent-hugo-available)     assign-to-webhook-payload-bounds-hugo)
+(normally r-assign-slice-4-tests                  (and ready-slice-4-tests                  agent-hugo-available)     assign-to-slice-4-tests-hugo)
+
+;; slice 5 / 6 (cross-repo)
+(normally r-assign-extract-hub-core               (and ready-extract-hub-core               agent-hugo-available)     assign-to-extract-hub-core-hugo)
+(normally r-assign-rehome-chat-router-apps        (and ready-rehome-chat-router-apps        agent-hugo-available)     assign-to-rehome-chat-router-apps-hugo)
+(normally r-assign-hark-one-transport             (and ready-hark-one-transport             agent-hugo-available)     assign-to-hark-one-transport-hugo)
+
+;; cross-cutting
+(normally r-assign-obs-signature-verify           (and ready-obs-signature-verify           agent-hugo-available)     assign-to-obs-signature-verify-hugo)
+(normally r-assign-obs-exactly-once-violations    (and ready-obs-exactly-once-violations    agent-hugo-available)     assign-to-obs-exactly-once-violations-hugo)
+(normally r-assign-obs-routing-latency            (and ready-obs-routing-latency            agent-hugo-available)     assign-to-obs-routing-latency-hugo)
+(normally r-assign-obs-http-ingress               (and ready-obs-http-ingress               agent-hugo-available)     assign-to-obs-http-ingress-hugo)
+(normally r-assign-crypto-fuzz-property           (and ready-crypto-fuzz-property           agent-hugo-available)     assign-to-crypto-fuzz-property-hugo)
+(normally r-assign-final-tier1-adversarial-review (and ready-final-tier1-adversarial-review agent-reviewer-available) assign-to-final-tier1-adversarial-review-reviewer)
+
+(claims agent:hugo
+  :at "2026-06-06T02:48:46Z"
+  (given claim-v1-resolve-oq-addressing)
+  (normally r-cl-state-v1-resolve-oq-addressing claim-v1-resolve-oq-addressing state-claimed-v1-resolve-oq-addressing)
+  (normally r-cl-chain-v1-resolve-oq-addressing state-claimed-v1-resolve-oq-addressing claimed-resolve-oq-addressing)
+)
+
+;; Propagation rules: failures in 'resolve-oq-addressing' block downstream tasks
+(normally r-propagate-routing-readdress-from-resolve-oq-addressing-failed failed-resolve-oq-addressing upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-resolve-oq-addressing-permanently-failed permanently-failed-resolve-oq-addressing upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-resolve-oq-addressing-stale-v1 stale-v1-resolve-oq-addressing upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-resolve-oq-addressing-timeout-v1 timeout-v1-resolve-oq-addressing upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-resolve-oq-addressing-blocked upstream-blocked-resolve-oq-addressing upstream-blocked-routing-readdress)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-no-handler-error-model-from-routing-readdress-blocked upstream-blocked-routing-readdress upstream-blocked-no-handler-error-model)
+(normally r-propagate-receipts-exactly-once-from-routing-readdress-blocked upstream-blocked-routing-readdress upstream-blocked-receipts-exactly-once)
+(normally r-propagate-slice-2-tests-from-no-handler-error-model-blocked upstream-blocked-no-handler-error-model upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-receipts-exactly-once-blocked upstream-blocked-receipts-exactly-once upstream-blocked-slice-2-tests)
+(normally r-propagate-obs-exactly-once-violations-from-slice-2-tests-blocked upstream-blocked-slice-2-tests upstream-blocked-obs-exactly-once-violations)
+(normally r-propagate-slice-2-adversarial-review-from-slice-2-tests-blocked upstream-blocked-slice-2-tests upstream-blocked-slice-2-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-2-adversarial-review-blocked upstream-blocked-slice-2-adversarial-review upstream-blocked-final-tier1-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-06-06T02:50:13Z"
+  (given oq-002-resolved-direct-bypass-room-gated))
+
+(claims agent:hugo
+  :at "2026-06-06T02:50:13Z"
+  (given oq-001-recommendation-admin-signed-grant))
+
+(claims agent:hugo
+  :at "2026-06-06T02:50:13Z"
+  (given completed-resolve-oq-addressing))
+
+(claims agent:reviewer
+  :at "2026-06-06T02:52:44Z"
+  (given design-review-blocking-findings-6))
+
+(claims agent:reviewer
+  :at "2026-06-06T02:52:44Z"
+  (given block-v1-tier1-design-review)
+  (normally r-bl-state-v1-tier1-design-review block-v1-tier1-design-review state-blocked-v1-tier1-design-review)
+  (normally r-bl-chain-v1-tier1-design-review state-blocked-v1-tier1-design-review blocked-tier1-design-review)
+)
+
+(claims agent:reviewer
+  :at "2026-06-06T02:52:56Z"
+  (given claim-v1-tier1-design-review)
+  (normally r-cl-state-v1-tier1-design-review claim-v1-tier1-design-review state-claimed-v1-tier1-design-review)
+  (normally r-cl-chain-v1-tier1-design-review state-claimed-v1-tier1-design-review claimed-tier1-design-review)
+)
+
+;; Propagation rules: failures in 'tier1-design-review' block downstream tasks
+(normally r-propagate-signed-frame-codec-from-tier1-design-review-failed failed-tier1-design-review upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-design-review-permanently-failed permanently-failed-tier1-design-review upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-design-review-stale-v1 stale-v1-tier1-design-review upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-design-review-timeout-v1 timeout-v1-tier1-design-review upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-design-review-blocked upstream-blocked-tier1-design-review upstream-blocked-signed-frame-codec)
+(normally r-propagate-tier1-human-security-signoff-from-tier1-design-review-failed failed-tier1-design-review upstream-blocked-tier1-human-security-signoff)
+(normally r-propagate-tier1-human-security-signoff-from-tier1-design-review-permanently-failed permanently-failed-tier1-design-review upstream-blocked-tier1-human-security-signoff)
+(normally r-propagate-tier1-human-security-signoff-from-tier1-design-review-stale-v1 stale-v1-tier1-design-review upstream-blocked-tier1-human-security-signoff)
+(normally r-propagate-tier1-human-security-signoff-from-tier1-design-review-timeout-v1 timeout-v1-tier1-design-review upstream-blocked-tier1-human-security-signoff)
+(normally r-propagate-tier1-human-security-signoff-from-tier1-design-review-blocked upstream-blocked-tier1-design-review upstream-blocked-tier1-human-security-signoff)
+
+;; Transitive propagation: upstream-blocked cascades through dependency chain
+(normally r-propagate-per-frame-verify-ws-from-signed-frame-codec-blocked upstream-blocked-signed-frame-codec upstream-blocked-per-frame-verify-ws)
+(normally r-propagate-signed-frame-codec-from-tier1-human-security-signoff-blocked upstream-blocked-tier1-human-security-signoff upstream-blocked-signed-frame-codec)
+(normally r-propagate-hello-key-binding-from-per-frame-verify-ws-blocked upstream-blocked-per-frame-verify-ws upstream-blocked-hello-key-binding)
+(normally r-propagate-decouple-authz-from-wire-from-hello-key-binding-blocked upstream-blocked-hello-key-binding upstream-blocked-decouple-authz-from-wire)
+(normally r-propagate-remove-challenge-response-from-decouple-authz-from-wire-blocked upstream-blocked-decouple-authz-from-wire upstream-blocked-remove-challenge-response)
+(normally r-propagate-slice-1-tests-from-remove-challenge-response-blocked upstream-blocked-remove-challenge-response upstream-blocked-slice-1-tests)
+(normally r-propagate-crypto-fuzz-property-from-slice-1-tests-blocked upstream-blocked-slice-1-tests upstream-blocked-crypto-fuzz-property)
+(normally r-propagate-obs-signature-verify-from-slice-1-tests-blocked upstream-blocked-slice-1-tests upstream-blocked-obs-signature-verify)
+(normally r-propagate-slice-1-review-from-slice-1-tests-blocked upstream-blocked-slice-1-tests upstream-blocked-slice-1-review)
+(normally r-propagate-final-tier1-adversarial-review-from-crypto-fuzz-property-blocked upstream-blocked-crypto-fuzz-property upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-extract-hub-core-from-slice-1-review-blocked upstream-blocked-slice-1-review upstream-blocked-extract-hub-core)
+(normally r-propagate-hark-one-transport-from-slice-1-review-blocked upstream-blocked-slice-1-review upstream-blocked-hark-one-transport)
+(normally r-propagate-http-message-signatures-from-slice-1-review-blocked upstream-blocked-slice-1-review upstream-blocked-http-message-signatures)
+(normally r-propagate-optional-dialects-advert-from-slice-1-review-blocked upstream-blocked-slice-1-review upstream-blocked-optional-dialects-advert)
+(normally r-propagate-selection-algorithm-from-slice-1-review-blocked upstream-blocked-slice-1-review upstream-blocked-selection-algorithm)
+(normally r-propagate-rehome-chat-router-apps-from-extract-hub-core-blocked upstream-blocked-extract-hub-core upstream-blocked-rehome-chat-router-apps)
+(normally r-propagate-eddsa-jwt-alt-from-http-message-signatures-blocked upstream-blocked-http-message-signatures upstream-blocked-eddsa-jwt-alt)
+(normally r-propagate-http-replay-defense-from-http-message-signatures-blocked upstream-blocked-http-message-signatures upstream-blocked-http-replay-defense)
+(normally r-propagate-idempotency-key-header-from-http-message-signatures-blocked upstream-blocked-http-message-signatures upstream-blocked-idempotency-key-header)
+(normally r-propagate-problem-details-errors-from-http-message-signatures-blocked upstream-blocked-http-message-signatures upstream-blocked-problem-details-errors)
+(normally r-propagate-rate-limit-headers-from-http-message-signatures-blocked upstream-blocked-http-message-signatures upstream-blocked-rate-limit-headers)
+(normally r-propagate-selection-algorithm-from-optional-dialects-advert-blocked upstream-blocked-optional-dialects-advert upstream-blocked-selection-algorithm)
+(normally r-propagate-obs-routing-latency-from-selection-algorithm-blocked upstream-blocked-selection-algorithm upstream-blocked-obs-routing-latency)
+(normally r-propagate-routing-readdress-from-selection-algorithm-blocked upstream-blocked-selection-algorithm upstream-blocked-routing-readdress)
+(normally r-propagate-slice-3-tests-from-eddsa-jwt-alt-blocked upstream-blocked-eddsa-jwt-alt upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-http-replay-defense-blocked upstream-blocked-http-replay-defense upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-idempotency-key-header-blocked upstream-blocked-idempotency-key-header upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-problem-details-errors-blocked upstream-blocked-problem-details-errors upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-rate-limit-headers-blocked upstream-blocked-rate-limit-headers upstream-blocked-slice-3-tests)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-3-tests-blocked upstream-blocked-slice-3-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-obs-http-ingress-from-slice-3-tests-blocked upstream-blocked-slice-3-tests upstream-blocked-obs-http-ingress)
+(normally r-propagate-webhook-source-config-from-slice-3-tests-blocked upstream-blocked-slice-3-tests upstream-blocked-webhook-source-config)
+(normally r-propagate-webhook-hmac-auth-from-webhook-source-config-blocked upstream-blocked-webhook-source-config upstream-blocked-webhook-hmac-auth)
+(normally r-propagate-webhook-on-behalf-mint-from-webhook-hmac-auth-blocked upstream-blocked-webhook-hmac-auth upstream-blocked-webhook-on-behalf-mint)
+(normally r-propagate-webhook-payload-bounds-from-webhook-hmac-auth-blocked upstream-blocked-webhook-hmac-auth upstream-blocked-webhook-payload-bounds)
+(normally r-propagate-slice-4-tests-from-webhook-on-behalf-mint-blocked upstream-blocked-webhook-on-behalf-mint upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-payload-bounds-blocked upstream-blocked-webhook-payload-bounds upstream-blocked-slice-4-tests)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-4-tests-blocked upstream-blocked-slice-4-tests upstream-blocked-final-tier1-adversarial-review)
+
+(claims agent:reviewer
+  :at "2026-06-06T03:13:46Z"
+  (given unblock-v2-tier1-design-review)
+  (normally r-ubl-state-v2-tier1-design-review unblock-v2-tier1-design-review state-unblocked-v2-tier1-design-review)
+  (normally r-ubl-cancel-v1-tier1-design-review unblock-v2-tier1-design-review (not state-blocked-v1-tier1-design-review))
+  (prefer r-ubl-cancel-v1-tier1-design-review r-bl-state-v1-tier1-design-review)
+  (normally r-ubl-unblocked-v2-tier1-design-review unblock-v2-tier1-design-review (not blocked-tier1-design-review))
+  (prefer r-ubl-unblocked-v2-tier1-design-review r-bl-chain-v1-tier1-design-review)
+)
+
+(claims agent:reviewer
+  :at "2026-06-06T03:13:46Z"
+  (given design-review-converged-v0-5-2))
+
+(claims agent:reviewer
+  :at "2026-06-06T03:13:46Z"
+  (given completed-tier1-design-review))
+
+(claims agent:security
+  :at "2026-06-06T03:26:48Z"
+  (given claim-v1-resolve-oq-enrolment)
+  (normally r-cl-state-v1-resolve-oq-enrolment claim-v1-resolve-oq-enrolment state-claimed-v1-resolve-oq-enrolment)
+  (normally r-cl-chain-v1-resolve-oq-enrolment state-claimed-v1-resolve-oq-enrolment claimed-resolve-oq-enrolment)
+)
+
+(claims agent:security
+  :at "2026-06-06T03:26:49Z"
+  (given oq-001-two-phase-enrolment-approved))
+
+(claims agent:security
+  :at "2026-06-06T03:26:49Z"
+  (given completed-resolve-oq-enrolment))
+
+(claims agent:security
+  :at "2026-06-06T03:26:49Z"
+  (given claim-v1-tier1-human-security-signoff)
+  (normally r-cl-state-v1-tier1-human-security-signoff claim-v1-tier1-human-security-signoff state-claimed-v1-tier1-human-security-signoff)
+  (normally r-cl-chain-v1-tier1-human-security-signoff state-claimed-v1-tier1-human-security-signoff claimed-tier1-human-security-signoff)
+)
+
+;; Propagation rules: failures in 'tier1-human-security-signoff' block downstream tasks
+(normally r-propagate-signed-frame-codec-from-tier1-human-security-signoff-failed failed-tier1-human-security-signoff upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-human-security-signoff-permanently-failed permanently-failed-tier1-human-security-signoff upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-human-security-signoff-stale-v1 stale-v1-tier1-human-security-signoff upstream-blocked-signed-frame-codec)
+(normally r-propagate-signed-frame-codec-from-tier1-human-security-signoff-timeout-v1 timeout-v1-tier1-human-security-signoff upstream-blocked-signed-frame-codec)
+
+(claims agent:security
+  :at "2026-06-06T03:26:49Z"
+  (given human-signoff-owner-accepts-3round-review))
+
+(claims agent:security
+  :at "2026-06-06T03:26:49Z"
+  (given completed-tier1-human-security-signoff))
+
+(claims agent:hugo
+  :at "2026-06-06T03:27:14Z"
+  (given claim-v1-signed-frame-codec)
+  (normally r-cl-state-v1-signed-frame-codec claim-v1-signed-frame-codec state-claimed-v1-signed-frame-codec)
+  (normally r-cl-chain-v1-signed-frame-codec state-claimed-v1-signed-frame-codec claimed-signed-frame-codec)
+)
+
+;; Propagation rules: failures in 'signed-frame-codec' block downstream tasks
+(normally r-propagate-per-frame-verify-ws-from-signed-frame-codec-failed failed-signed-frame-codec upstream-blocked-per-frame-verify-ws)
+(normally r-propagate-per-frame-verify-ws-from-signed-frame-codec-permanently-failed permanently-failed-signed-frame-codec upstream-blocked-per-frame-verify-ws)
+(normally r-propagate-per-frame-verify-ws-from-signed-frame-codec-stale-v1 stale-v1-signed-frame-codec upstream-blocked-per-frame-verify-ws)
+(normally r-propagate-per-frame-verify-ws-from-signed-frame-codec-timeout-v1 timeout-v1-signed-frame-codec upstream-blocked-per-frame-verify-ws)
+
+(claims agent:hugo
+  :at "2026-06-06T03:36:54Z"
+  (given codec-7-tests-green-isolated))
+
+(claims agent:hugo
+  :at "2026-06-06T03:36:54Z"
+  (given completed-signed-frame-codec))
+
+(claims agent:hugo
+  :at "2026-06-06T03:41:09Z"
+  (given claim-v1-per-frame-verify-ws)
+  (normally r-cl-state-v1-per-frame-verify-ws claim-v1-per-frame-verify-ws state-claimed-v1-per-frame-verify-ws)
+  (normally r-cl-chain-v1-per-frame-verify-ws state-claimed-v1-per-frame-verify-ws claimed-per-frame-verify-ws)
+)
+
+;; Propagation rules: failures in 'per-frame-verify-ws' block downstream tasks
+(normally r-propagate-hello-key-binding-from-per-frame-verify-ws-failed failed-per-frame-verify-ws upstream-blocked-hello-key-binding)
+(normally r-propagate-hello-key-binding-from-per-frame-verify-ws-permanently-failed permanently-failed-per-frame-verify-ws upstream-blocked-hello-key-binding)
+(normally r-propagate-hello-key-binding-from-per-frame-verify-ws-stale-v1 stale-v1-per-frame-verify-ws upstream-blocked-hello-key-binding)
+(normally r-propagate-hello-key-binding-from-per-frame-verify-ws-timeout-v1 timeout-v1-per-frame-verify-ws upstream-blocked-hello-key-binding)
+
+(claims agent:hugo
+  :at "2026-06-06T03:43:22Z"
+  (given per-frame-verify-pure-core-6-tests-green))
