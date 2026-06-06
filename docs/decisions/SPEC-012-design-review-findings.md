@@ -273,3 +273,35 @@ frames are signed in the dispatch slice. Slice-2 MUST replace it with hub-side
 lease-state correlation + minting a fresh canonical re-addressed frame.
 
 `task-slice-1-review` → **NON_BLOCKING_ONLY**, cheap items fixed; completed.
+
+---
+
+# Slice-2 CODE review (dispatch + exactly-once)
+
+Fresh-context adversarial review of slice-2 (cbcl-readdress, cbcl-lease, the
+dispatcher's selection/redispatch/sweep/fencing, authz-at-advertise).
+**Verdict: BLOCKING_FINDINGS (3)** — all now fixed:
+
+| # | Finding | Fix |
+| --- | --- | --- |
+| **B1** | Lenient fence fallback was a real exactly-once hole — an agent omitting `:fence` bypassed stale-fence rejection (reproduced) | clear-inflight-for now routes through the tested `cbcl-lease:accept?`; fence is **mandatory** (no leniency). Test: fence-omitting terminal rejected. (commit a405b79) |
+| **B2** | No dispatch-time authz re-check (CON-006) — a grant revoked after connect kept routing | `cbcl-authz:revoked?/2` re-checked in record-and-send + do-redispatch → no-handler. Test: revoke-after-connect → no-handler. (commit 0ecc6c9) |
+| **B3** | No lease heartbeat — slow-but-alive agents redispatched; TEST-007 heartbeat case absent | `cbcl-dispatcher:heartbeat/1` refreshes the lease ts (bounded by lease_max_lifetime_ms); created-ts added to the row; agent heartbeat wired. Test: heartbeat keeps lease (no failover). (commit 866e37c) |
+
+Non-blocking dispositions:
+- **NB1** (cbcl-lease was dead code; clear-inflight-for diverged) — **FIXED** with B1 (now routes through `cbcl-lease:accept?`).
+- **NB2** (a forged terminal echoing a victim's receipt pollutes the victim's
+  receipt log — `handle-terminal` appends to storage before the lease guard) —
+  **TRACKED**: audit-integrity issue, not a lease-state mutation (the guard
+  correctly rejects the lease change). Fix later by gating the storage append on
+  the dispatcher's acceptance.
+- **NB3** (`capacity-exceeded` ingress mapping is now dead) — **TRACKED** (minor).
+- **NB4** (`render-content` 'undefined clause dead for parsed messages) — minor.
+- **NB5** (missing negatives) — fence-omit, revocation, and heartbeat tests added.
+
+Reviewer NOTES confirmed solid: canonical re-minting (no structure injection,
+producer can't spoof :thread/:fence), ETS ownership/concurrency, inflight
+accounting across redispatch (incl. old==new), no unbounded lease growth.
+
+`task-slice-2-adversarial-review` → 3 blockers fixed + tested; confirmation
+re-review pending.
