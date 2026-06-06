@@ -85,11 +85,23 @@
 ;; --------------------------------------------------------------------
 
 (defun init (_args)
-  (let ((inflight (ets:new 'cbcl-inflight
-                    (list 'set 'protected 'named_table
-                          (tuple 'keypos 1)))))
-    (tuple 'ok (map 'inflight inflight
-                    'next-seq 0))))
+  (let ((inflight  (ets:new 'cbcl-inflight
+                     (list 'set 'protected 'named_table
+                           (tuple 'keypos 1))))
+        (ttl       (application:get_env 'cbcl_router 'lease_ttl_ms 30000))
+        (interval  (application:get_env 'cbcl_router 'lease_sweep_ms 5000))
+        (max-fence (application:get_env 'cbcl_router 'lease_max_fence 5)))
+    ;; REQ-007: periodic lease sweep redispatches silent leases and gives up at
+    ;; the fence cap (bounded redispatch). Config via application env.
+    (schedule-sweep interval)
+    (tuple 'ok (map 'inflight        inflight
+                    'next-seq        0
+                    'lease-ttl       ttl
+                    'lease-interval  interval
+                    'lease-max-fence max-fence))))
+
+(defun schedule-sweep (interval)
+  (erlang:send_after interval (self) 'sweep-leases))
 
 (defun handle_call
   (((tuple 'submit message bytes principal _idem reply-to) _from state)
@@ -104,6 +116,9 @@
   ;; cbcl-inflight table.
   (((tuple 'redispatch receipt-id) _from state)
    (tuple 'reply (do-redispatch receipt-id) state))
+  ;; test/ops hook: force a lease sweep with an explicit ttl (ms).
+  (((tuple 'sweep-leases ttl) _from state)
+   (tuple 'reply (do-sweep ttl (maps:get 'lease-max-fence state)) state))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
@@ -114,8 +129,37 @@
   ((_msg state)
    (tuple 'noreply state)))
 
-(defun handle_info (_info state)
-  (tuple 'noreply state))
+(defun handle_info
+  (('sweep-leases state)
+   (do-sweep (maps:get 'lease-ttl state) (maps:get 'lease-max-fence state))
+   (schedule-sweep (maps:get 'lease-interval state))
+   (tuple 'noreply state))
+  ((_info state)
+   (tuple 'noreply state)))
+
+;; REQ-007: redispatch leases idle longer than ttl; once the fence reaches the
+;; cap, give up (delete + decr + log) rather than redispatch forever. Returns
+;; the number of leases acted on.
+(defun do-sweep (ttl max-fence)
+  (let ((now (erlang:monotonic_time)))
+    (lists:foldl
+      (lambda (row acc)
+        (let ((receipt (element 1 row))
+              (idle-ms  (erlang:convert_time_unit
+                          (- now (element 5 row)) 'native 'millisecond)))
+          (if (>= idle-ms ttl)
+            (if (>= (element 6 row) max-fence)
+              (progn (fail-lease receipt row) (+ acc 1))
+              (progn (do-redispatch receipt) (+ acc 1)))
+            acc)))
+      0
+      (ets:tab2list 'cbcl-inflight))))
+
+(defun fail-lease (receipt row)
+  (ets:delete 'cbcl-inflight receipt)
+  (cbcl-agent-registry:decr-inflight (element 3 row))
+  (logger:warning "lease exhausted receipt=~s fence=~p — giving up (no handler)"
+                  (list receipt (element 6 row))))
 
 (defun terminate (_reason _state) 'ok)
 

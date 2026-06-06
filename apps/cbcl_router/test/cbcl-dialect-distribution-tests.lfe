@@ -548,6 +548,29 @@
       (timer:sleep 20)
       (is-equal 0 (cbcl-agent-registry:inflight-count #"solo")))))
 
+;; a silent lease (idle past ttl) is auto-redispatched by the sweep
+(deftest lease-sweep-redispatches-silent-lease
+  (start-stack)
+  (cbcl-agent-registry:register #"q" (self) #"q" (list #"sweep-d"))
+  (let ((r (submit! #"(lang sweep-d (ask @any \"go\"))" #"prod")))
+    (is-equal #"q" (ok-dispatched-to r))
+    (receive ((tuple 'dispatch-ask _ _) 'ok) (after 500 (error 'no-initial-dispatch)))
+    ;; ttl=0 treats the lease as expired → redispatch
+    (is (>= (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 0)) 1))
+    (receive ((tuple 'dispatch-ask _ _) 'ok) (after 500 (error 'no-redispatch)))))
+
+;; a lease redispatched up to the fence cap is given up (inflight cleared)
+(deftest lease-sweep-gives-up-at-fence-cap
+  (start-stack)
+  (cbcl-agent-registry:register #"capq" (self) #"capq" (list #"cap-d"))
+  (submit! #"(lang cap-d (ask @any \"go\"))" #"capq")
+  (is-equal 1 (cbcl-agent-registry:inflight-count #"capq"))
+  ;; sweep more times than the default fence cap (5) → the lease is exhausted
+  (lists:foreach
+    (lambda (_) (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 0)))
+    (lists:seq 1 10))
+  (is-equal 0 (cbcl-agent-registry:inflight-count #"capq")))
+
 ;; --------------------------------------------------------------------
 ;; NFR-002: routing-hub selection completes within 50ms p95 for a registry
 ;; of <= 1000 agents (SPEC-012 REQ-004 / NFR-002).
