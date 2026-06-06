@@ -321,16 +321,25 @@
   (let* ((receipt-id (generate-receipt-id))
          (seq        0)
          (capability (join-capability dialect verb)))
-    (cbcl-storage:append-ask receipt-id seq message bytes principal)
-    (ets:insert 'cbcl-inflight
-      (tuple receipt-id capability agent-id agent-pid
-             (erlang:monotonic_time)))
-    (cbcl-agent-registry:incr-inflight agent-id)
-    (record-selection receipt-id dialect agent-id)
-    (send-dispatch agent-pid receipt-id bytes)
-    (tuple 'reply
-           (tuple 'ok receipt-id seq capability agent-id)
-           state)))
+    ;; SPEC-012 REQ-004 / ADR-006(e): mint a FRESH canonical ask re-addressed to
+    ;; the chosen agent with the receipt threaded — never byte-edit the
+    ;; producer's submitted bytes. The original bytes are what we log.
+    (case (cbcl-readdress:readdress message agent-id receipt-id)
+      ((tuple 'ok dispatch-bytes)
+       (cbcl-storage:append-ask receipt-id seq message bytes principal)
+       (ets:insert 'cbcl-inflight
+         (tuple receipt-id capability agent-id agent-pid
+                (erlang:monotonic_time)))
+       (cbcl-agent-registry:incr-inflight agent-id)
+       (record-selection receipt-id dialect agent-id)
+       (send-dispatch agent-pid receipt-id dispatch-bytes)
+       (tuple 'reply
+              (tuple 'ok receipt-id seq capability agent-id)
+              state))
+      ((tuple 'error reason)
+       (logger:warning "readdress failed receipt=~s reason=~p"
+                       (list receipt-id reason))
+       (tuple 'reply (tuple 'error (tuple 'readdress-failed reason)) state)))))
 
 ;; SPEC-012 REQ-004 / OBS-003: record the routing-selection decision for audit.
 ;; V1 is a structured log line; the externally-verifiable (CT-style, RFC 9162)
@@ -456,31 +465,12 @@
     (iolist_to_binary
       (list #"rcp-" (binary:encode_hex rand)))))
 
+;; The bytes are the re-addressed canonical frame minted by cbcl-readdress
+;; (REQ-004) — sent verbatim; no byte-mutation here (ADR-006(e)).
 (defun send-dispatch (agent-pid receipt-id bytes)
-  (let ((enriched (inject-thread bytes receipt-id)))
-    (logger:info "dispatch → agent-pid=~p receipt=~s"
-                 (list agent-pid receipt-id))
-    (erlang:send agent-pid (tuple 'dispatch-ask receipt-id enriched))))
-
-;; Minimal string-level injection: add `:thread "<id>"` right before
-;; the final `))` of the (lang <dialect> (perf @x ... )) envelope so
-;; the agent can echo `:thread "<id>"` in its reply and storage can
-;; key both messages under the same receipt.
-;;
-;; This is intentionally crude — the shape of the input is known
-;; (canonical CBCL with exactly two trailing close-parens on
-;; dialect-wrapped asks). A real implementation parses, rebuilds, and
-;; re-canonicalises.
-(defun inject-thread (bytes receipt-id)
-  (let ((sz (byte_size bytes)))
-    (case sz
-      (n (when (>= n 2))
-       (let* ((prefix (binary:part bytes 0 (- n 2)))
-              (suffix (binary:part bytes (- n 2) 2))
-              (kw     (iolist_to_binary
-                       (list #" :thread \"" receipt-id #"\""))))
-         (iolist_to_binary (list prefix kw suffix))))
-      (_ bytes))))
+  (logger:info "dispatch → agent-pid=~p receipt=~s"
+               (list agent-pid receipt-id))
+  (erlang:send agent-pid (tuple 'dispatch-ask receipt-id bytes)))
 
 (defun clear-inflight-for (sender-aid sender-pid message)
   ;; A terminal frame echoes the receipt id back in `:thread`. We use
