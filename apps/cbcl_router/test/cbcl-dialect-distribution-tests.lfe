@@ -516,6 +516,29 @@
       (_                     'ok))))
 
 ;; --------------------------------------------------------------------
+;; NFR-002: routing-hub selection completes within 50ms p95 for a registry
+;; of <= 1000 agents (SPEC-012 REQ-004 / NFR-002).
+;; --------------------------------------------------------------------
+
+(deftest nfr-002-selection-latency-1000-agents
+  (start-stack)
+  (lists:foreach
+    (lambda (i)
+      (let ((aid (integer_to_binary i)))
+        (cbcl-agent-registry:register aid (self) aid (list #"load-d"))))
+    (lists:seq 1 1000))
+  (let* ((times  (lists:map
+                   (lambda (_)
+                     (let ((t0 (erlang:monotonic_time 'microsecond)))
+                       (cbcl-agent-registry:select-agent #"load-d")
+                       (- (erlang:monotonic_time 'microsecond) t0)))
+                   (lists:seq 1 200)))
+         (sorted (lists:sort times))
+         (p95    (lists:nth (round (* 0.95 200)) sorted)))
+    ;; 50 ms = 50000 us
+    (is (< p95 50000))))
+
+;; --------------------------------------------------------------------
 ;; TEST-005: optional :dialects advertisement on a routing hub records only
 ;; the AUTHORIZED subset; an agent advertising a dialect it is not granted is
 ;; refused that grant (not the connection). SPEC-012 REQ-005 / CON-004.

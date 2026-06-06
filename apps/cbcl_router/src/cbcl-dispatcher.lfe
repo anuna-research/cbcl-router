@@ -322,10 +322,18 @@
       (tuple receipt-id capability agent-id agent-pid
              (erlang:monotonic_time)))
     (cbcl-agent-registry:incr-inflight agent-id)
+    (record-selection receipt-id dialect agent-id)
     (send-dispatch agent-pid receipt-id bytes)
     (tuple 'reply
            (tuple 'ok receipt-id seq capability agent-id)
            state)))
+
+;; SPEC-012 REQ-004 / OBS-003: record the routing-selection decision for audit.
+;; V1 is a structured log line; the externally-verifiable (CT-style, RFC 9162)
+;; append-only log is a documented forward path, out of scope for V1.
+(defun record-selection (receipt-id dialect agent-id)
+  (logger:info "selection receipt=~s dialect=~s chosen=~s"
+               (list receipt-id dialect agent-id)))
 
 ;; --------------------------------------------------------------------
 ;; reply synthesis
