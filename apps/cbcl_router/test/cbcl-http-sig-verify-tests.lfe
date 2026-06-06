@@ -76,7 +76,7 @@
          (si-hdr (iolist_to_binary (list #"sig1=" (sig-input))))
          (sg-hdr (iolist_to_binary
                    (list #"sig1=:" (sign-input sk digest (sig-input)) #":"))))
-    (is-equal #(ok #"a")
+    (is-equal #(ok #"a" #"n1")
               (cbcl-http-sig:authenticate-request (method) (target) si-hdr sg-hdr
                                                   digest (body) (pkfn pk) 2000))))
 

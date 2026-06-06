@@ -76,7 +76,7 @@
     ((tuple (tuple 'ok _l1 si-value) (tuple 'ok _l2 sig-raw))
      (case (verify method target digest-hdr body si-value
                    (strip-colons sig-raw) pubkey-fn now)
-       ('ok  (tuple 'ok (str-param si-value #"keyid")))
+       ('ok  (tuple 'ok (str-param si-value #"keyid") (str-param si-value #"nonce")))
        (err  err)))
     (_ (tuple 'error 'malformed-signature-headers))))
 

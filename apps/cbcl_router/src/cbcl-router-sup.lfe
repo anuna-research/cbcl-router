@@ -136,5 +136,14 @@
                  'restart  'permanent
                  'shutdown 5000
                  'type     'worker
-                 'modules  (list 'cbcl-dispatcher)))))
+                 'modules  (list 'cbcl-dispatcher))
+
+            ;; SPEC-012 REQ-006: single-use nonce store for HTTP-ingress replay
+            ;; defence.
+            (map 'id       'cbcl-nonce-store
+                 'start    (tuple 'cbcl-nonce-store 'start_link (list))
+                 'restart  'permanent
+                 'shutdown 5000
+                 'type     'worker
+                 'modules  (list 'cbcl-nonce-store)))))
     (tuple 'ok (tuple sup-flags children))))

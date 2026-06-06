@@ -28,10 +28,19 @@
   (case (cowboy_req:read_body req0)
     ((tuple 'ok body req)
      (case (authenticate-sig req body)
-       ((tuple 'ok principal)
-        (process-message body principal req state))
+       ((tuple 'ok principal nonce)
+        ;; REQ-006: single-use nonce replay defence over the (keyid, nonce) pair.
+        (case (claim-nonce principal nonce)
+          ('ok      (process-message body principal req state))
+          ('replay  (respond-problem 401 #"replayed" 'nonce-replay req state))
+          ('no-nonce (respond-problem 401 #"missing-nonce" 'missing-nonce req state))))
        ((tuple 'error reason)
         (respond-problem 401 #"unauthorized" reason req state))))))
+
+(defun claim-nonce (principal nonce)
+  (if (=:= nonce 'undefined)
+    'no-nonce
+    (cbcl-nonce-store:claim (iolist_to_binary (list principal #":" nonce)))))
 
 (defun authenticate-sig (req body)
   (cbcl-http-sig:authenticate-request
