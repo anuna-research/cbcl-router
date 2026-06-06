@@ -347,3 +347,36 @@ alternative **deferred** for V1 (surface reduction; see gate-decisions).
   producer client must adopt an RFC 9421 Ed25519 signing client. Tracked.
 
 `task-slice-3-tests` → component coverage complete; HTTP-transport e2e tracked.
+
+---
+
+# Final Tier-1 INTEGRATION review (whole SPEC-012)
+
+Fresh-context integration-level review across all slices. **Verdict: BLOCKING (1)**
+— a cross-cutting gap the narrow per-slice reviews missed:
+
+| Finding | Disposition |
+| --- | --- |
+| **B1** — the HTTP ingress authenticated the producer (signature vs enrolled key) but never **authorized** it; any enrolled (even revoked) key could submit asks in any dialect. Identity≠authorization enforced on the WS wire but not the public door. | **FIXED** — `cbcl-authz:authorize-id/2` + `active?/1`; ingress `authorize-producer` between verify and dispatch → 403 forbidden for unenrolled/revoked/not-capable. Registry-backed test. (commit 3d1965b) |
+
+Non-blocking:
+- **NB1** — idempotent resubmission (REQ-006) not implemented: the bound token is
+  computed then dropped by `submit` (`_idem`); a genuine retry (new nonce, same
+  Idempotency-Key) creates a second receipt/lease/dispatch. **Honestly unmet** —
+  routed to SPEC-011 (deferred); TEST-006's idempotency line is *not* satisfied,
+  the API param is a no-op. Tracked, explicit.
+- **NB2** — ingress `read_body` had no `{more,...}` clause (oversized body → bare
+  500). **FIXED** — `ingress_max_bytes` (1 MiB) cap + 413 Problem Details.
+- **NB3** — `cbcl-webhook` is a tested library with **no HTTP door / no caller**;
+  the door + channel fan are cross-repo (hub_core/chat). REQ-010 not dischargeable
+  here. Tracked. (Safe side effect: no untrusted-external frame can reach the
+  dispatcher in this repo.)
+- **NB4** — the connect bootstrap nonce frame is unsigned; TLS 1.3 (REQ-001) is
+  the mitigation — enforce in deployment config. Noted.
+
+Verified coherent (reviewer NOTES): audience consistency verify↔mint; identity
+model across wire/ingress/webhook resolves to one registry; exactly-once lease
+machinery; gen_server robustness + ETS ownership; crypto_core purity.
+
+`task-final-tier1-adversarial-review` → 1 blocker fixed + tested; focused
+re-confirmation pending.
