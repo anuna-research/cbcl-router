@@ -365,7 +365,7 @@
            (r2 (submit! frame2 #"producer")))
       (is-equal #"xy-x" (ok-dispatched-to r1))
       (case r2
-        ((tuple 'error 'capacity-exceeded) 'ok)
+        ((tuple 'error (tuple 'no-handler _)) 'ok)
         ((tuple 'ok _ _ _ dispatched)
          (error (tuple 'affinity-leaked-cross-dialect dispatched)))))
     (exit pid-x 'normal)))
@@ -559,17 +559,33 @@
     (is (>= (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 0)) 1))
     (receive ((tuple 'dispatch-ask _ _) 'ok) (after 500 (error 'no-redispatch)))))
 
-;; a lease redispatched up to the fence cap is given up (inflight cleared)
+;; CON-003: no capable agent for the dialect → a structured no-handler result
+(deftest no-handler-when-no-capable-agent
+  (start-stack)
+  (case (submit! #"(lang nobody-speaks-this (ask @any \"go\"))" #"prod")
+    ((tuple 'error (tuple 'no-handler dialect))
+     (is-equal #"nobody-speaks-this" dialect))
+    (other (error (tuple 'expected-no-handler other)))))
+
+;; CON-003: a lease redispatched up to the fence cap is given up (inflight
+;; cleared) AND a failure receipt is written for the producer to read back.
 (deftest lease-sweep-gives-up-at-fence-cap
   (start-stack)
   (cbcl-agent-registry:register #"capq" (self) #"capq" (list #"cap-d"))
-  (submit! #"(lang cap-d (ask @any \"go\"))" #"capq")
-  (is-equal 1 (cbcl-agent-registry:inflight-count #"capq"))
-  ;; sweep more times than the default fence cap (5) → the lease is exhausted
-  (lists:foreach
-    (lambda (_) (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 0)))
-    (lists:seq 1 10))
-  (is-equal 0 (cbcl-agent-registry:inflight-count #"capq")))
+  (let ((receipt (ok-receipt
+                   (submit! #"(lang cap-d (ask @any \"go\"))" #"capq"))))
+    (is-equal 1 (cbcl-agent-registry:inflight-count #"capq"))
+    ;; sweep more times than the default fence cap (5) → the lease is exhausted
+    (lists:foreach
+      (lambda (_) (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 0)))
+      (lists:seq 1 10))
+    (is-equal 0 (cbcl-agent-registry:inflight-count #"capq"))
+    ;; a failure terminal was written to the receipt
+    (timer:sleep 20)
+    (case (cbcl-storage:get-receipt receipt)
+      ((tuple 'ok rows)
+       (is (lists:any (lambda (row) (=:= (element 2 row) 'error)) rows)))
+      (other (error (tuple 'no-failure-receipt other))))))
 
 ;; --------------------------------------------------------------------
 ;; NFR-002: routing-hub selection completes within 50ms p95 for a registry

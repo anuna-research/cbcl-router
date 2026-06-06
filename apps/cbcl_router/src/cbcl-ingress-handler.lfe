@@ -51,6 +51,9 @@
        (respond-problem 403 #"forbidden" 'authz-reject req state))
       ((tuple 'error 'capacity-exceeded)
        (respond-problem 429 #"capacity-exceeded" 'backpressure req state))
+      ;; CON-003: no capable authorized agent advertises the dialect.
+      ((tuple 'error (tuple 'no-handler _dialect))
+       (respond-problem 503 #"no-handler" 'no-handler req state))
       ((tuple 'error reason)
        (respond-problem 500 #"internal" reason req state)))))
 

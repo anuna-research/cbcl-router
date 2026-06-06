@@ -158,7 +158,16 @@
 (defun fail-lease (receipt row)
   (ets:delete 'cbcl-inflight receipt)
   (cbcl-agent-registry:decr-inflight (element 3 row))
-  (logger:warning "lease exhausted receipt=~s fence=~p — giving up (no handler)"
+  ;; CON-003: lease exhaustion ⇒ a failure receipt the producer can read back.
+  (let ((msg   (map 'kind         'simple-message
+                    'performative #"error"
+                    'content      (tuple 'string #"lease-exhausted")
+                    'params       (map #"thread" (tuple 'string receipt))))
+        (bytes (iolist_to_binary
+                 (list #"(error @router \"lease-exhausted\" :thread \""
+                       receipt #"\")"))))
+    (cbcl-storage:append-terminal 'error msg bytes))
+  (logger:warning "lease exhausted receipt=~s fence=~p — failure receipt written"
                   (list receipt (element 6 row))))
 
 (defun terminate (_reason _state) 'ok)
@@ -327,7 +336,9 @@
        (record-and-send agent-id agent-pid dialect verb
                          message bytes principal state))
       ('no-agent
-       (tuple 'reply (tuple 'error 'capacity-exceeded) state)))))
+       ;; CON-003: no capable authorized agent advertises this dialect — a
+       ;; structured no-handler result (distinct from capacity/backpressure).
+       (tuple 'reply (tuple 'error (tuple 'no-handler dialect)) state)))))
 
 (defun resolve-target (dialect message)
   ;; Thread affinity first, then fall back to least-loaded. The
