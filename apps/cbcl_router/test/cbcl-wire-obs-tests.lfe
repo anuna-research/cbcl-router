@@ -60,3 +60,16 @@
   (let ((before (ctr #"cbcl_router_lease_cap_failover_total")))
     (cbcl-wire-obs:record_lease_failover)
     (is (> (ctr #"cbcl_router_lease_cap_failover_total") before))))
+
+(defun ctr-l (name labels)
+  (case (catch (prometheus_counter:value name labels))
+    (n (when (is_number n)) n)
+    (_ 0)))
+
+;; OBS-004: HTTP-ingress rejections are counted by kind
+(deftest test-obs-004-ingress-rejections
+  (application:ensure_all_started 'prometheus)
+  (cbcl-wire-obs:setup)
+  (let ((before (ctr-l #"cbcl_router_ingress_rejections_total" (list 'rate-limited))))
+    (cbcl-wire-obs:record_ingress_rejection 'rate-limited)
+    (is (> (ctr-l #"cbcl_router_ingress_rejections_total" (list 'rate-limited)) before))))

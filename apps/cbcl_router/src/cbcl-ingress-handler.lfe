@@ -12,7 +12,8 @@
 (defmodule cbcl-ingress-handler
   (export
     (init 2)
-    (problem-body 3)))
+    (problem-body 3)
+    (ratelimit-headers 1)))
 
 (defun init (req state)
   (let ((method (cowboy_req:method req)))
@@ -31,11 +32,38 @@
        ((tuple 'ok principal nonce)
         ;; REQ-006: single-use nonce replay defence over the (keyid, nonce) pair.
         (case (claim-nonce principal nonce)
-          ('ok      (process-message body principal req state))
-          ('replay  (respond-problem 401 #"replayed" 'nonce-replay req state))
-          ('no-nonce (respond-problem 401 #"missing-nonce" 'missing-nonce req state))))
+          ('ok       (rate-check-and-dispatch body principal req state))
+          ('replay   (reject 401 #"replayed" 'nonce-replay 'nonce-replay req state))
+          ('no-nonce (reject 401 #"missing-nonce" 'missing-nonce 'missing-nonce req state))))
        ((tuple 'error reason)
-        (respond-problem 401 #"unauthorized" reason req state))))))
+        (reject 401 #"unauthorized" reason 'auth-reject req state))))))
+
+;; REQ-006: rate-limit the public door per producer; 429 + RateLimit headers on
+;; over-rate (RFC 6585). Fail open if the limiter is unavailable.
+(defun rate-check-and-dispatch (body principal req state)
+  (case (catch (cbcl-auth-shell-rate-limiter:check_and_bump 'ingress principal))
+    ('ok                                       (process-message body principal req state))
+    ((tuple 'error (tuple 'cooldown _until))   (respond-rate-limited 1 req state))
+    ((tuple 'error 'rate_limited)              (respond-rate-limited 1 req state))
+    (_                                         (process-message body principal req state))))
+
+(defun respond-rate-limited (reset req state)
+  (cbcl-wire-obs:record_ingress_rejection 'rate-limited)
+  (let ((req1 (cowboy_req:reply 429 (ratelimit-headers reset)
+                (problem-body 429 #"rate-limited" 'rate-limited) req)))
+    (tuple 'ok req1 state)))
+
+;; draft-ietf-httpapi-ratelimit-headers + RFC 6585 Retry-After
+(defun ratelimit-headers (reset-secs)
+  (map #"content-type"        #"application/problem+json"
+       #"retry-after"         (integer_to_binary reset-secs)
+       #"ratelimit-remaining" #"0"
+       #"ratelimit-reset"     (integer_to_binary reset-secs)))
+
+;; respond with a Problem Details error and record the OBS-004 rejection kind.
+(defun reject (code slug reason kind req state)
+  (cbcl-wire-obs:record_ingress_rejection kind)
+  (respond-problem code slug reason req state))
 
 (defun bind-idempotency (raw principal body)
   (if (=:= raw #"undefined")

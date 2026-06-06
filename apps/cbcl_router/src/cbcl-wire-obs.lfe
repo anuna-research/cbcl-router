@@ -12,10 +12,12 @@
     (record_verify 2)
     (record_selection_latency 1)
     (record_lease_failover 0)
-    (record_exactly_once_violation 0)))
+    (record_exactly_once_violation 0)
+    (record_ingress_rejection 1)))
 
 (defun VIOLATIONS () #"cbcl_router_exactly_once_violations_total")
 (defun FAILOVERS ()  #"cbcl_router_lease_cap_failover_total")
+(defun INGRESS-REJECT () #"cbcl_router_ingress_rejections_total")
 
 (defun COUNTER () #"cbcl_router_frame_verify_total")
 (defun HISTO ()   #"cbcl_router_frame_verify_duration_seconds")
@@ -51,6 +53,12 @@
            (list (tuple 'name (FAILOVERS))
                  (tuple 'help #"Lease-cap forced failovers (redispatch exhausted)")
                  (tuple 'labels '()))))
+  ;; OBS-004: HTTP-ingress rejections by kind (auth-reject, nonce-replay,
+  ;; missing-nonce, rate-limited).
+  (catch (prometheus_counter:declare
+           (list (tuple 'name (INGRESS-REJECT))
+                 (tuple 'help #"HTTP-ingress rejections by kind")
+                 (tuple 'labels (list 'kind)))))
   'ok)
 
 ;; record_verify(Outcome :: 'ok | 'fail, DurationMicroseconds :: integer())
@@ -72,4 +80,10 @@
 ;; OBS-002: a routed-ask exactly-once violation was detected (target: never).
 (defun record_exactly_once_violation ()
   (catch (prometheus_counter:inc (VIOLATIONS)))
+  'ok)
+
+;; OBS-004: an HTTP-ingress request was rejected. Kind :: 'auth-reject |
+;; 'nonce-replay | 'missing-nonce | 'rate-limited.
+(defun record_ingress_rejection (kind)
+  (catch (prometheus_counter:inc (INGRESS-REJECT) (list kind)))
   'ok)
