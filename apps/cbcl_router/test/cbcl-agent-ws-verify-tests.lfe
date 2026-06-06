@@ -37,6 +37,14 @@
          (wire (signed-wire sk #"hub-1" #"bob" 1 #"nonce-1" #"(ask @carol \"go\")")))
     (is-equal #(error bad-signature) (cbcl-agent-ws:verify-frame ctx wire))))
 
+;;; an unsigned frame (all-zero signature bytes) is rejected (TEST-001 negative)
+(deftest test-verify-frame-rejects-unsigned
+  (let* ((`#(,pk ,_sk) (keypair))
+         (ctx     (cbcl-agent-ws:new-conn-ctx #"hub-1" #"nonce-1" pk))
+         (payload #"(ask @bob \"go\")")
+         (wire    (cbcl-signed-frame:encode 1 payload (binary:copy (binary 0) 64))))
+    (is-equal #(error bad-signature) (cbcl-agent-ws:verify-frame ctx wire))))
+
 ;;; replay of the same seq on the connection is rejected after one accept
 (deftest test-verify-frame-rejects-replayed-seq
   (let* ((`#(,pk ,sk) (keypair))
