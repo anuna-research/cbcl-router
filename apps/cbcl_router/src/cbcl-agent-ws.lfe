@@ -21,34 +21,59 @@
     ;; signed-member wire (SPEC-012)
     (new-conn-ctx 3)
     (gen-conn-nonce 0)
+    (initial-state 2)
+    (hub-id 0)
     (verify-frame 2)
     (verify-hello 2)))
 
-;; State is a map: #{principal, agent-id, dialects}
-;; SPEC-009: capability and dialect are collapsed — an agent
-;; declares the dialects it can perform and the dispatcher routes
-;; frames by dialect identity.
+;; State is a map:
+;;   #{conn-ctx, authed, agent-id, dialects, principal}
+;; SPEC-012: the connection carries a per-frame verification context
+;; (conn-ctx: hub_id/conn_nonce/pubkey/last_seq). `authed` flips true once
+;; the signed hello binds the agent's key (connect proof-of-possession).
+;; SPEC-009: capability and dialect are collapsed — an agent declares the
+;; dialects it can perform and the dispatcher routes frames by dialect identity.
 
-(defun new-state (principal)
-  (map 'principal    principal
-       'agent-id     'undefined
-       'dialects     '()))
+;; Pre-hello connection state. pubkey is bound by the signed hello (REQ-001).
+(defun initial-state (hub conn-nonce)
+  (map 'conn-ctx  (new-conn-ctx hub conn-nonce 'undefined)
+       'authed    'false
+       'agent-id  'undefined
+       'dialects  '()
+       'principal 'undefined))
+
+;; The hub identifier folded into every signed envelope. Configurable via
+;; application env; defaults to the canonical router id.
+(defun hub-id ()
+  (application:get_env 'cbcl_router 'hub_id #"cbcl-router"))
 
 ;; --------------------------------------------------------------------
 ;; Cowboy callbacks
 ;; --------------------------------------------------------------------
 
 (defun init (req _opts)
-  (case (cbcl-auth:authenticate req)
-    ((tuple 'ok principal)
-     (tuple 'cowboy_websocket req (new-state principal)))
-    ((tuple 'error _reason)
-     (let ((req1 (cowboy_req:reply 401 req)))
-       (tuple 'ok req1 'auth-failed)))))
+  ;; SPEC-012 REQ-009: no bearer/challenge-response connection auth. Identity is
+  ;; established per-frame by signature; the connection just issues a nonce and
+  ;; waits for the signed hello. TLS (RFC 8446) secures the channel.
+  (tuple 'cowboy_websocket req (initial-state (hub-id) (gen-conn-nonce))))
 
 (defun websocket_init (state)
-  ;; Connection upgraded. Expect the first frame to be a hello.
-  (tuple 'ok state))
+  ;; Connection upgraded. Issue the server conn_nonce so the client can sign its
+  ;; hello over it (connect proof-of-possession, REQ-001 (d)). The agent replies
+  ;; with a signed hello carrying its :key.
+  (let* ((ctx   (maps:get 'conn-ctx state))
+         (nonce (maps:get 'conn_nonce ctx))
+         (frame (conn-nonce-frame nonce (maps:get 'hub_id ctx))))
+    (tuple (list (tuple 'binary frame)) state)))
+
+;; Server bootstrap frame carrying the connection nonce + hub id. Sent over TLS
+;; before the agent's signed hello; unsigned (the hub key is not yet known to a
+;; first-time agent — the agent binds to the hub at the application layer).
+(defun conn-nonce-frame (nonce hub)
+  (iolist_to_binary
+    (list #"(tell @agent \"conn-nonce\" :from @" hub
+          #" :nonce \"" (base64:encode nonce)
+          #"\" :hub \"" hub #"\")")))
 
 (defun websocket_handle
   (((tuple 'binary bytes) state)
@@ -136,14 +161,51 @@
 ;; frame handling
 ;; --------------------------------------------------------------------
 
-(defun handle-frame (bytes state)
-  (case (cbcl-parser:parse-message bytes)
-    ((tuple 'ok message)
-     (handle-message message bytes state))
-    ((tuple 'error _reason)
-     ;; Malformed frame → send error frame, keep connection open.
-     (let ((err-bytes (format-error #"malformed-cbcl")))
-       (tuple (list (tuple 'binary err-bytes)) state)))))
+;; Every inbound frame is a signed-member wire frame. Before hello, the first
+;; frame must be the signed hello (binds the key, REQ-001/CON-001). After hello,
+;; each frame is verified (signature, seq monotonicity, audience) and its inner
+;; payload routed to the existing message handlers.
+(defun handle-frame (wire state)
+  (case (maps:get 'authed state 'false)
+    ('true (handle-authed-frame wire state))
+    (_     (handle-hello-frame wire state))))
+
+(defun handle-hello-frame (wire state)
+  (case (verify-hello (maps:get 'conn-ctx state) wire)
+    ((tuple 'ok hf nctx)
+     (let ((agent-id (maps:get 'agent-id hf))
+           (dialects (maps:get 'dialects hf)))
+       ;; principal := agent-id: identity is now the verified key/handle, not a
+       ;; separate bearer credential (REQ-002/REQ-009).
+       (cbcl-agent-registry:register agent-id (self) agent-id dialects)
+       (tuple 'ok (maps:merge state
+                    (map 'conn-ctx  nctx
+                         'authed    'true
+                         'agent-id  agent-id
+                         'dialects  dialects
+                         'principal agent-id)))))
+    ((tuple 'error reason)
+     (reject reason state))))
+
+(defun handle-authed-frame (wire state)
+  (case (verify-frame (maps:get 'conn-ctx state) wire)
+    ((tuple 'ok frame nctx)
+     (let ((state1   (maps:put 'conn-ctx nctx state))
+           (payload  (maps:get 'payload frame)))
+       (case (cbcl-parser:parse-message payload)
+         ((tuple 'ok message) (handle-message message payload state1))
+         ((tuple 'error _)    (reject 'malformed-cbcl state1)))))
+    ((tuple 'error reason)
+     (reject reason state))))
+
+;; Rejected frame → emit an error frame; keep the connection open.
+(defun reject (reason state)
+  (tuple (list (tuple 'binary (format-error (reason->bin reason)))) state))
+
+(defun reason->bin (r)
+  (cond ((is_binary r) r)
+        ((is_atom r)   (atom_to_binary r 'utf8))
+        ('true         #"error")))
 
 (defun handle-message (message bytes state)
   ;; For `(lang X (perf @router "verb" :kw val ...))` the dialect-
@@ -161,7 +223,6 @@
          (case performative
            (#"tell"
             (case content
-              ((tuple 'string #"hello")     (handle-hello inner state))
               ((tuple 'string #"progress")  (handle-tell inner bytes state))
               ((tuple 'string #"heartbeat") (tuple 'ok state))
               (_                             (tuple 'ok state))))
@@ -246,33 +307,6 @@
       (_
        (cbcl-subscription-store:unsubscribe agent-id (self))
        (tuple 'ok state)))))
-
-(defun handle-hello (message state)
-  ;; SPEC-009: hello carries `dialects` only. Older clients sending
-  ;; `capabilities` have that field silently ignored — the dispatcher
-  ;; no longer routes on per-verb capability strings.
-  (let* ((params       (maps:get 'params message (map)))
-         (agent-id     (unwrap-string (maps:get #"agent-id" params #"unknown")))
-         (dialects     (unwrap-list   (maps:get #"dialects" params '())))
-         (principal    (maps:get 'principal state 'undefined)))
-    (cbcl-agent-registry:register agent-id (self) principal dialects)
-    (tuple 'ok (maps:merge state
-                 (map 'agent-id agent-id
-                      'dialects dialects)))))
-
-;; Unwrap AST-tagged string-or-symbol/list back to raw values.
-;; cbcl-erl tags `(arena-v1 ...)` items as {symbol, ...} and
-;; `("arena-v1" ...)` items as {string, ...}. Both should produce the
-;; same binary so register stores routable dialect names regardless of
-;; whether the client quoted them.
-(defun unwrap-string
-  (((tuple 'string b)) b)
-  (((tuple 'symbol b)) b)
-  ((other) other))
-
-(defun unwrap-list
-  (((cons 'list items)) (lists:map #'unwrap-string/1 items))
-  ((other) other))
 
 (defun handle-tell (message bytes state)
   ;; Progress tell — persist and fan out to subscribers (stubbed).

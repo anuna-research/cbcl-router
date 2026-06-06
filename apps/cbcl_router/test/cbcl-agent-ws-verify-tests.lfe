@@ -45,6 +45,26 @@
          (`#(ok ,_f ,ctx1) (cbcl-agent-ws:verify-frame ctx wire)))
     (is-equal #(error stale-seq) (cbcl-agent-ws:verify-frame ctx1 wire))))
 
+;;; websocket_init issues the conn_nonce frame to the client on connect
+(deftest test-websocket-init-issues-nonce-frame
+  (let* ((state (cbcl-agent-ws:initial-state #"hub-x" #"nonce-xyz"))
+         (`#(,frames ,_st) (cbcl-agent-ws:websocket_init state)))
+    (case frames
+      ((cons (tuple 'binary bytes) _)
+       (is (=/= 'nomatch (binary:match bytes (base64:encode #"nonce-xyz")))))
+      (_ (error 'no-nonce-frame)))))
+
+;;; a frame arriving before any hello (no key bound) is rejected, not handled
+(deftest test-pre-hello-non-hello-frame-rejected
+  (let* ((`#(,pk ,sk) (keypair))
+         (state (cbcl-agent-ws:initial-state #"hub-1" #"nonce-1"))
+         ;; a signed ask (not a hello) as the first frame → verify-hello sees a
+         ;; non-hello payload → rejected; connection stays unauthed
+         (wire  (signed-wire sk #"hub-1" #"bob" 1 #"nonce-1" #"(ask @bob \"go\")"))
+         (`#(,frames ,st1) (cbcl-agent-ws:websocket_handle (tuple 'binary wire) state)))
+    (is-equal 'false (mref st1 'authed))
+    (case frames ((cons (tuple 'binary _) _) 'ok) (_ (error 'expected-error-frame)))))
+
 ;;; the server-issued conn_nonce is 128-bit and unique per call (REQ-001 (d))
 (deftest test-gen-conn-nonce-128bit-unique
   (let ((n1 (cbcl-agent-ws:gen-conn-nonce))

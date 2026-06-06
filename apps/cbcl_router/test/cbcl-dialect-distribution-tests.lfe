@@ -15,6 +15,45 @@
 (include-lib "ltest/include/ltest-macros.lfe")
 
 ;; --------------------------------------------------------------------
+;; signed-member wire helpers (SPEC-012) — drive cbcl-agent-ws over the
+;; signed wire: perform a signed hello (connect-PoP), then sign each frame.
+;; --------------------------------------------------------------------
+
+(defun ws-keypair ()
+  (cbcl-crypto-ed25519:keygen (binary:copy (binary 99) 32)))
+
+;; Perform a signed hello against a fresh handler state. Returns
+;; #(ClientCtx HandlerState) with HandlerState authed and the agent registered.
+;; ClientCtx = #{sk, hub, nonce, seq} for signing subsequent frames.
+;; `dialects-src` is the literal dialect list, e.g. #"(sym-d)" or #"()".
+(defun ws-connect (agent-id dialects-src)
+  (let* ((`#(,pk ,sk) (ws-keypair))
+         (hub    (cbcl-agent-ws:hub-id))
+         (nonce  #"test-conn-nonce")
+         (state0 (cbcl-agent-ws:initial-state hub nonce))
+         (payload (iolist_to_binary
+                    (list #"(hello @router :from @" agent-id
+                          #" :key \"" (base64:encode pk)
+                          #"\" :dialects " dialects-src #")")))
+         (wire   (ws-frame sk hub nonce 1 #"router" payload))
+         (`#(ok ,state1) (cbcl-agent-ws:websocket_handle (tuple 'binary wire) state0)))
+    (tuple (map 'sk sk 'hub hub 'nonce nonce 'seq 1) state1)))
+
+;; Sign the next frame for an established client ctx; audience is the payload's
+;; own recipient (parser-resolved), matching the verifier. Returns #(Wire Ctx').
+(defun ws-send (cctx payload)
+  (let* ((seq       (+ 1 (maps:get 'seq cctx)))
+         (recipient (cbcl-frame-recipient:extract payload))
+         (wire      (ws-frame (maps:get 'sk cctx) (maps:get 'hub cctx)
+                              (maps:get 'nonce cctx) seq recipient payload)))
+    (tuple wire (maps:put 'seq seq cctx))))
+
+(defun ws-frame (sk hub nonce seq audience payload)
+  (let ((env (cbcl-signed-frame:envelope
+               (cbcl-frame-verify:ds-tag) hub audience seq nonce payload)))
+    (cbcl-signed-frame:encode seq payload (cbcl-crypto-ed25519:sign sk env))))
+
+;; --------------------------------------------------------------------
 ;; tests
 ;; --------------------------------------------------------------------
 
@@ -185,15 +224,13 @@
   (start-stack)
   (submit! #"(meta (teach @router (define ws-addr (cbcl) @author)))"
            #"author")
-  (let* ((principal (map 'id    #"shr-key-7"
-                         'iss   #"shared_secret:k1"
-                         'scope (list #"agent")))
-         (state     (map 'principal principal
-                         'agent-id  #"display-bot"
-                         'dialects  '()))
-         (frame     #"(meta (query (speak? ws-addr)))")
-         (result    (cbcl-agent-ws:websocket_handle
-                      (tuple 'text frame) state)))
+  ;; Connect over the signed wire as "display-bot"; identity is the verified
+  ;; hello handle (principal := agent-id), so the inline meta reply must be
+  ;; addressed to that handle.
+  (let* ((`#(,cctx ,state) (ws-connect #"display-bot" #"()"))
+         (`#(,wire ,_)      (ws-send cctx #"(meta (query (speak? ws-addr)))"))
+         (result            (cbcl-agent-ws:websocket_handle
+                              (tuple 'binary wire) state)))
     (case result
       ((tuple frames _)
        (case frames
@@ -409,15 +446,10 @@
   ;; Plant a dialect so the query has something to teach back.
   (submit! #"(meta (teach @router (define ws-q-test (cbcl) @author)))"
            #"author-ws")
-  (let* ((principal (map 'id    #"asker"
-                         'iss   #"shared_secret:k1"
-                         'scope (list #"agent")))
-         (state     (map 'principal principal
-                         'agent-id  #"asker"
-                         'dialects  '()))
-         (frame     #"(meta (query (speak? ws-q-test)))")
-         (result    (cbcl-agent-ws:websocket_handle
-                      (tuple 'text frame) state)))
+  (let* ((`#(,cctx ,state) (ws-connect #"asker" #"()"))
+         (`#(,wire ,_)      (ws-send cctx #"(meta (query (speak? ws-q-test)))"))
+         (result            (cbcl-agent-ws:websocket_handle
+                              (tuple 'binary wire) state)))
     (case result
       ((tuple frames _new-state)
        (is (=/= 0 (length frames)))
@@ -441,16 +473,12 @@
   ;; the incoming (lang arena-v1 …) frame. Drive the actual agent-ws
   ;; hello path end-to-end and then check the registry.
   (start-stack)
-  (let* ((principal (map 'id #"sym-princ"))
-         (state     (map 'principal principal
-                         'agent-id  'undefined
-                         'dialects  '()))
-         (hello
-           #"(tell @router \"hello\" :agent-id \"sym-agent\" :dialects (sym-d))"))
-    (cbcl-agent-ws:websocket_handle (tuple 'text hello) state)
-    (case (cbcl-agent-registry:select-agent #"sym-d")
-      ((tuple 'ok aid _pid) (is-equal #"sym-agent" aid))
-      (other                (error (tuple 'select-failed other))))))
+  ;; The signed hello carries `:dialects (sym-d)` as a bare symbol; the hello
+  ;; field extractor must unwrap it to a routable binary so select-agent matches.
+  (ws-connect #"sym-agent" #"(sym-d)")
+  (case (cbcl-agent-registry:select-agent #"sym-d")
+    ((tuple 'ok aid _pid) (is-equal #"sym-agent" aid))
+    (other                (error (tuple 'select-failed other)))))
 
 ;; --------------------------------------------------------------------
 ;; regression: principal map (real ingress) should not crash render
