@@ -32,3 +32,16 @@
     (cbcl-agent-ws:verify-frame ctx bad)
     (is (> (verify-count 'ok)   ok0))
     (is (> (verify-count 'fail) fail0))))
+
+(defun histo-count (name)
+  (case (catch (prometheus_histogram:value name '()))
+    ((tuple buckets _sum) (lists:sum buckets))
+    (_ 0)))
+
+;; OBS-003: a dispatch records a selection-latency observation
+(deftest test-records-selection-latency
+  (application:ensure_all_started 'prometheus)
+  (cbcl-wire-obs:setup)
+  (let ((before (histo-count #"cbcl_router_selection_duration_seconds")))
+    (cbcl-wire-obs:record_selection_latency 1234)
+    (is (> (histo-count #"cbcl_router_selection_duration_seconds") before))))

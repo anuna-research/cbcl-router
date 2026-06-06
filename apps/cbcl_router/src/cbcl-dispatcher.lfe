@@ -269,12 +269,16 @@
   ;;      agent that already has context.
   ;;   2. Least-loaded — otherwise pick the agent advertising this
   ;;      dialect with the lowest in-flight count.
-  (case (resolve-target dialect message)
-    ((tuple 'ok agent-id agent-pid)
-     (record-and-send agent-id agent-pid dialect verb
-                       message bytes principal state))
-    ('no-agent
-     (tuple 'reply (tuple 'error 'capacity-exceeded) state))))
+  (let* ((t0     (erlang:monotonic_time 'microsecond))
+         (target (resolve-target dialect message))
+         (us     (- (erlang:monotonic_time 'microsecond) t0)))
+    (cbcl-wire-obs:record_selection_latency us)   ; OBS-003 / NFR-002
+    (case target
+      ((tuple 'ok agent-id agent-pid)
+       (record-and-send agent-id agent-pid dialect verb
+                         message bytes principal state))
+      ('no-agent
+       (tuple 'reply (tuple 'error 'capacity-exceeded) state)))))
 
 (defun resolve-target (dialect message)
   ;; Thread affinity first, then fall back to least-loaded. The
