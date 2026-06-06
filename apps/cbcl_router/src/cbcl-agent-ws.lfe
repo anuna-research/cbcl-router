@@ -17,7 +17,10 @@
     (websocket_init 1)
     (websocket_handle 2)
     (websocket_info 2)
-    (terminate 3)))
+    (terminate 3)
+    ;; signed-member wire (SPEC-012)
+    (new-conn-ctx 3)
+    (verify-frame 2)))
 
 ;; State is a map: #{principal, agent-id, dialects}
 ;; SPEC-009: capability and dialect are collapsed — an agent
@@ -76,6 +79,28 @@
     (agent-id
      (cbcl-agent-registry:deregister agent-id)
      'ok)))
+
+;; --------------------------------------------------------------------
+;; signed-member wire verification (SPEC-012 REQ-001 / per-frame-verify-ws)
+;; --------------------------------------------------------------------
+
+;; Per-connection verification context. `pubkey` is 'undefined until the
+;; signed hello binds the agent's key; `conn_nonce` is the server-issued,
+;; socket-bound nonce folded into every frame's signature (REQ-001 (d)).
+(defun new-conn-ctx (hub-id conn-nonce pubkey)
+  (map 'hub_id     hub-id
+       'conn_nonce conn-nonce
+       'pubkey     pubkey
+       'last_seq   0))
+
+;; Verify one inbound wire frame against the connection context, composing the
+;; pure policy core with the real Ed25519 verify and the real CBCL recipient
+;; extraction. -> {ok, #{seq, payload, sig, recipient}, NewCtx} | {error, Reason}
+(defun verify-frame (ctx wire)
+  (cbcl-frame-verify:verify-inbound
+    ctx wire
+    (lambda (pk env sig) (cbcl-crypto-ed25519:verify pk env sig))
+    (lambda (payload)    (cbcl-frame-recipient:extract payload))))
 
 ;; --------------------------------------------------------------------
 ;; frame handling
