@@ -30,7 +30,8 @@
     (submit 5)
     (ack-terminal 2)
     (ack-terminal 3)
-    (redispatch 1))
+    (redispatch 1)
+    (heartbeat 1))
   (export
     ;; gen_server callbacks
     (init 1)
@@ -90,15 +91,17 @@
                            (tuple 'keypos 1))))
         (ttl       (application:get_env 'cbcl_router 'lease_ttl_ms 30000))
         (interval  (application:get_env 'cbcl_router 'lease_sweep_ms 5000))
-        (max-fence (application:get_env 'cbcl_router 'lease_max_fence 5)))
+        (max-fence (application:get_env 'cbcl_router 'lease_max_fence 5))
+        (max-life  (application:get_env 'cbcl_router 'lease_max_lifetime_ms 300000)))
     ;; REQ-007: periodic lease sweep redispatches silent leases and gives up at
     ;; the fence cap (bounded redispatch). Config via application env.
     (schedule-sweep interval)
-    (tuple 'ok (map 'inflight        inflight
-                    'next-seq        0
-                    'lease-ttl       ttl
-                    'lease-interval  interval
-                    'lease-max-fence max-fence))))
+    (tuple 'ok (map 'inflight          inflight
+                    'next-seq          0
+                    'lease-ttl         ttl
+                    'lease-interval    interval
+                    'lease-max-fence   max-fence
+                    'lease-max-life-ms max-life))))
 
 (defun schedule-sweep (interval)
   (erlang:send_after interval (self) 'sweep-leases))
@@ -119,6 +122,10 @@
   ;; test/ops hook: force a lease sweep with an explicit ttl (ms).
   (((tuple 'sweep-leases ttl) _from state)
    (tuple 'reply (do-sweep ttl (maps:get 'lease-max-fence state)) state))
+  ;; REQ-007: an executing agent refreshes its lease so the sweep won't
+  ;; redispatch it; bounded by the max lifetime.
+  (((tuple 'heartbeat receipt-id) _from state)
+   (tuple 'reply (do-heartbeat receipt-id (maps:get 'lease-max-life-ms state)) state))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
@@ -396,12 +403,15 @@
     (case (cbcl-readdress:readdress message agent-id receipt-id 1)
       ((tuple 'ok dispatch-bytes)
        (cbcl-storage:append-ask receipt-id seq message bytes principal)
-       ;; lease row: {receipt, capability, aid, pid, ts, fence, message, dialect}
-       ;; fence starts at 1 (REQ-007); message+dialect kept so redispatch can
-       ;; re-select + re-mint to another agent on silence/failover.
-       (ets:insert 'cbcl-inflight
-         (tuple receipt-id capability agent-id agent-pid
-                (erlang:monotonic_time) 1 message dialect))
+       ;; lease row: {receipt, capability, aid, pid, ts, fence, message, dialect,
+       ;; created-ts}. fence starts at 1 (REQ-007); ts is refreshed by heartbeat
+       ;; (so an active agent isn't redispatched); created-ts bounds total
+       ;; lifetime so heartbeats can't hold a lease forever; message+dialect let
+       ;; redispatch re-select + re-mint on silence/failover.
+       (let ((now (erlang:monotonic_time)))
+         (ets:insert 'cbcl-inflight
+           (tuple receipt-id capability agent-id agent-pid
+                  now 1 message dialect now)))
        (cbcl-agent-registry:incr-inflight agent-id)
        (record-selection receipt-id dialect agent-id)
        (send-dispatch agent-pid receipt-id dispatch-bytes)
@@ -423,6 +433,26 @@
 (defun redispatch (receipt-id)
   (gen_server:call 'cbcl-dispatcher (tuple 'redispatch receipt-id)))
 
+;; REQ-007: an executing agent heartbeats to keep its lease alive (the sweep
+;; will not redispatch a lease whose ts is fresh). Refused once the lease passes
+;; its max lifetime, so heartbeats cannot hold a lease forever. -> 'ok | 'expired
+;; | 'no-such-receipt.
+(defun heartbeat (receipt-id)
+  (gen_server:call 'cbcl-dispatcher (tuple 'heartbeat receipt-id)))
+
+(defun do-heartbeat (receipt-id max-life-ms)
+  (case (ets:lookup 'cbcl-inflight receipt-id)
+    (() 'no-such-receipt)
+    ((cons row _)
+     (let ((age-ms (erlang:convert_time_unit
+                     (- (erlang:monotonic_time) (element 9 row))
+                     'native 'millisecond)))
+       (if (< age-ms max-life-ms)
+         (progn (ets:insert 'cbcl-inflight
+                  (setelement 5 row (erlang:monotonic_time)))
+                'ok)
+         'expired)))))
+
 (defun do-redispatch (receipt-id)
   (case (ets:lookup 'cbcl-inflight receipt-id)
     (() (tuple 'error 'no-such-receipt))
@@ -431,7 +461,8 @@
            (old-aid    (element 3 row))
            (new-fence  (+ 1 (element 6 row)))
            (message    (element 7 row))
-           (dialect    (element 8 row)))
+           (dialect    (element 8 row))
+           (created-ts (element 9 row)))
        (case (cbcl-agent-registry:select-agent dialect)
          ((tuple 'ok new-aid new-pid)
           ;; CON-006: don't redispatch to an agent whose grant was revoked.
@@ -443,7 +474,7 @@
                (cbcl-agent-registry:incr-inflight new-aid)
                (ets:insert 'cbcl-inflight
                  (tuple receipt-id capability new-aid new-pid
-                        (erlang:monotonic_time) new-fence message dialect))
+                        (erlang:monotonic_time) new-fence message dialect created-ts))
                (record-selection receipt-id dialect new-aid)
                (send-dispatch new-pid receipt-id bytes)
                (tuple 'ok new-aid new-fence))

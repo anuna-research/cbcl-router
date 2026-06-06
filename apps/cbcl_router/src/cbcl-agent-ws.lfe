@@ -244,7 +244,7 @@
            (#"tell"
             (case content
               ((tuple 'string #"progress")  (handle-tell inner bytes state))
-              ((tuple 'string #"heartbeat") (tuple 'ok state))
+              ((tuple 'string #"heartbeat") (handle-heartbeat inner state))
               (_                             (tuple 'ok state))))
            (#"reply"  (handle-terminal 'reply inner bytes state))
            (#"error"  (handle-terminal 'error inner bytes state))
@@ -327,6 +327,13 @@
       (_
        (cbcl-subscription-store:unsubscribe agent-id (self))
        (tuple 'ok state)))))
+
+;; REQ-007: a heartbeat referencing a routed receipt (:thread) refreshes the
+;; lease so the dispatcher's sweep won't redispatch an actively-working agent.
+(defun handle-heartbeat (message state)
+  (case (maps:get #"thread" (maps:get 'params message (map)) 'undefined)
+    ((tuple 'string receipt) (cbcl-dispatcher:heartbeat receipt) (tuple 'ok state))
+    (_                       (tuple 'ok state))))
 
 (defun handle-tell (message bytes state)
   ;; Progress tell — persist and fan out to subscribers (stubbed).

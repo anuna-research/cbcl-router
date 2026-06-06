@@ -571,6 +571,25 @@
     (exit a 'normal)
     (exit b 'normal)))
 
+;; TEST-007: an agent whose execution exceeds the lease keeps it via heartbeat
+;; (no failover) — the sweep does not redispatch a freshly-heartbeated lease.
+(deftest lease-heartbeat-prevents-redispatch
+  (start-stack)
+  (cbcl-agent-registry:register #"hb" (self) #"hb" (list #"hb-d"))
+  (let ((receipt (ok-receipt (submit! #"(lang hb-d (ask @any \"go\"))" #"prod"))))
+    ;; consume the initial dispatch for THIS receipt (ignore any cross-test strays)
+    (receive ((tuple 'dispatch-ask r _b) (when (=:= r receipt)) 'ok)
+             (after 500 (error 'no-dispatch)))
+    (timer:sleep 30)
+    ;; heartbeat refreshes the lease ts
+    (is-equal 'ok (cbcl-dispatcher:heartbeat receipt))
+    ;; sweep with ttl=20ms: idle-since-heartbeat (~0) < ttl → NOT redispatched
+    (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 20))
+    (receive ((tuple 'dispatch-ask r2 _b2) (when (=:= r2 receipt))
+              (error 'unexpected-redispatch))
+             (after 200 'ok))
+    (is-equal 1 (cbcl-agent-registry:inflight-count #"hb"))))
+
 ;; a silent lease (idle past ttl) is auto-redispatched by the sweep
 (deftest lease-sweep-redispatches-silent-lease
   (start-stack)
