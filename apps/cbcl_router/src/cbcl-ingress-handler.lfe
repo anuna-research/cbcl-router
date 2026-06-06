@@ -19,21 +19,43 @@
       (#"POST" (handle-post req state))
       (_       (respond 405 #"method-not-allowed" req state)))))
 
-(defun handle-post (req state)
-  (case (cbcl-auth:authenticate req)
-    ((tuple 'ok principal)
-     (handle-post-authenticated req state principal))
-    ((tuple 'error reason)
-     (respond-problem 401 #"unauthorized" reason req state))))
-
-(defun handle-post-authenticated (req0 state principal)
+;; SPEC-012 REQ-006/CON-005: authenticate the producer by an Ed25519 HTTP
+;; Message Signature (RFC 9421) covering the method, target URI, and a RFC 9530
+;; content digest of the body. The body is read first (the signature covers its
+;; digest); the keyid resolves to an enrolled public key.
+(defun handle-post (req0 state)
   (case (cowboy_req:read_body req0)
     ((tuple 'ok body req)
-     (case (cbcl-parser:parse-message body)
-       ((tuple 'ok message)
-        (dispatch-or-fail message body principal req state))
+     (case (authenticate-sig req body)
+       ((tuple 'ok principal)
+        (process-message body principal req state))
        ((tuple 'error reason)
-        (respond-problem 400 #"malformed-cbcl" reason req state))))))
+        (respond-problem 401 #"unauthorized" reason req state))))))
+
+(defun authenticate-sig (req body)
+  (cbcl-http-sig:authenticate-request
+    (cowboy_req:method req)
+    (cowboy_req:uri req)
+    (cowboy_req:header #"signature-input"  req #"undefined")
+    (cowboy_req:header #"signature"        req #"undefined")
+    (cowboy_req:header #"content-digest"   req #"undefined")
+    body
+    (pubkey-fn)
+    (erlang:system_time 'second)))
+
+;; keyid -> enrolled Ed25519 public key (the authz registry); fail closed.
+(defun pubkey-fn ()
+  (lambda (keyid)
+    (case (catch (cbcl-auth-shell-registry:lookup keyid))
+      ((tuple 'ok entry) (tuple 'ok (maps:get 'public_key entry)))
+      (_                 'error))))
+
+(defun process-message (body principal req state)
+  (case (cbcl-parser:parse-message body)
+    ((tuple 'ok message)
+     (dispatch-or-fail message body principal req state))
+    ((tuple 'error reason)
+     (respond-problem 400 #"malformed-cbcl" reason req state))))
 
 (defun dispatch-or-fail (message body principal req state)
   (let* ((idem   (cowboy_req:header #"idempotency-key" req #"undefined"))
