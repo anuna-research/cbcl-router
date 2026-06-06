@@ -516,6 +516,28 @@
       (_                     'ok))))
 
 ;; --------------------------------------------------------------------
+;; TEST-005: optional :dialects advertisement on a routing hub records only
+;; the AUTHORIZED subset; an agent advertising a dialect it is not granted is
+;; refused that grant (not the connection). SPEC-012 REQ-005 / CON-004.
+;; --------------------------------------------------------------------
+
+(deftest advertisement-records-only-authorized-subset
+  (start-stack)
+  ;; partial-agent is enrolled for pub-d only, but advertises (pub-d secret-d)
+  (ws-enroll #"partial-agent" (list #"pub-d"))
+  (let ((`#(,_cctx ,state) (ws-connect #"partial-agent" #"(pub-d secret-d)")))
+    ;; only the authorized dialect is registered in the connection state
+    (is-equal (list #"pub-d") (mref state 'dialects))
+    ;; routing honours the granted dialect ...
+    (case (cbcl-agent-registry:select-agent #"pub-d")
+      ((tuple 'ok aid _pid) (is-equal #"partial-agent" aid))
+      (other                (error (tuple 'authorized-not-routable other))))
+    ;; ... and drops the unauthorized one
+    (case (cbcl-agent-registry:select-agent #"secret-d")
+      ((tuple 'ok aid _pid) (error (tuple 'unauthorized-routable aid)))
+      (_                     'ok))))
+
+;; --------------------------------------------------------------------
 ;; regression: principal map (real ingress) should not crash render
 ;; --------------------------------------------------------------------
 
