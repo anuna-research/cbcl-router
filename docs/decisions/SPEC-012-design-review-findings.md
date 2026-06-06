@@ -319,3 +319,31 @@ Plus NB2 (forged-terminal receipt-log pollution) still tracked.
 
 `task-slice-2-adversarial-review` → **converged (NON_BLOCKING_ONLY)**; completed.
 Slice-2 (dispatch-by-addressing + hard exactly-once) is DONE.
+
+---
+
+# Slice-3 (signed HTTP producer ingress) — coverage + tracked items
+
+REQ-006/CON-005 implemented: RFC 9421 Ed25519 HTTP Message Signatures
+(`cbcl-http-sig`), single-use nonce replay defence (`cbcl-nonce-store`),
+`Idempotency-Key`→(keyid,content-digest) binding, RFC 9457 Problem Details,
+RFC 6585 429 + RateLimit headers, OBS-004 rejection metrics. EdDSA-JWT
+alternative **deferred** for V1 (surface reduction; see gate-decisions).
+
+**TEST-006 coverage (component-level, ~15 tests):**
+- accept a genuine signed request → `cbcl-http-sig` verify/authenticate-request;
+- reject unsigned/forged/tampered-body/expired/wrong-key/missing-body-coverage →
+  verify negatives; reject replay → `cbcl-nonce-store` claim/replay;
+- idempotency bound to (keyid, content-digest) → `idempotency-token`;
+- 429 + RateLimit headers → `ratelimit-headers`; Problem Details shape; OBS-004.
+
+**Tracked integration debt (not unit-testable in eunit):**
+- The cowboy HTTP-transport e2e (a real signed POST through `cbcl-ingress-handler`
+  → verify → dispatch → 202 receipt). The pure verification + dispatch pieces are
+  each tested; the cowboy glue (read_body/header/reply) needs a handler test
+  harness or a live request.
+- `scripts/demo.sh` still uses bearer auth and is therefore **broken by slice-3**
+  (intended: bearer is removed, REQ-006/REQ-009). The e2e smoke + any HTTP
+  producer client must adopt an RFC 9421 Ed25519 signing client. Tracked.
+
+`task-slice-3-tests` → component coverage complete; HTTP-transport e2e tracked.
