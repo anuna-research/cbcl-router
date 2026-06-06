@@ -813,3 +813,665 @@
 (claims agent:hugo
   :at "2026-06-06T03:43:22Z"
   (given per-frame-verify-pure-core-6-tests-green))
+
+(claims agent:hugo
+  :at "2026-06-06T04:22:18Z"
+  (given verify-seam-wired-25-tests-green))
+
+(claims agent:hugo
+  :at "2026-06-06T05:12:10Z"
+  (given nfr-001-p95-47us))
+
+(claims agent:hugo
+  :at "2026-06-06T05:12:10Z"
+  (given completed-per-frame-verify-ws))
+
+(claims agent:hugo
+  :at "2026-06-06T05:12:10Z"
+  (given claim-v1-hello-key-binding)
+  (normally r-cl-state-v1-hello-key-binding claim-v1-hello-key-binding state-claimed-v1-hello-key-binding)
+  (normally r-cl-chain-v1-hello-key-binding state-claimed-v1-hello-key-binding claimed-hello-key-binding)
+)
+
+;; Propagation rules: failures in 'hello-key-binding' block downstream tasks
+(normally r-propagate-decouple-authz-from-wire-from-hello-key-binding-failed failed-hello-key-binding upstream-blocked-decouple-authz-from-wire)
+(normally r-propagate-decouple-authz-from-wire-from-hello-key-binding-permanently-failed permanently-failed-hello-key-binding upstream-blocked-decouple-authz-from-wire)
+(normally r-propagate-decouple-authz-from-wire-from-hello-key-binding-stale-v1 stale-v1-hello-key-binding upstream-blocked-decouple-authz-from-wire)
+(normally r-propagate-decouple-authz-from-wire-from-hello-key-binding-timeout-v1 timeout-v1-hello-key-binding upstream-blocked-decouple-authz-from-wire)
+
+(claims agent:hugo
+  :at "2026-06-06T05:12:10Z"
+  (given hello-pop-and-conn-nonce-done))
+
+(claims agent:hugo
+  :at "2026-06-06T05:12:11Z"
+  (given completed-hello-key-binding))
+
+(claims agent:hugo
+  :at "2026-06-06T05:18:39Z"
+  (given claim-v1-decouple-authz-from-wire)
+  (normally r-cl-state-v1-decouple-authz-from-wire claim-v1-decouple-authz-from-wire state-claimed-v1-decouple-authz-from-wire)
+  (normally r-cl-chain-v1-decouple-authz-from-wire state-claimed-v1-decouple-authz-from-wire claimed-decouple-authz-from-wire)
+)
+
+;; Propagation rules: failures in 'decouple-authz-from-wire' block downstream tasks
+(normally r-propagate-remove-challenge-response-from-decouple-authz-from-wire-failed failed-decouple-authz-from-wire upstream-blocked-remove-challenge-response)
+(normally r-propagate-remove-challenge-response-from-decouple-authz-from-wire-permanently-failed permanently-failed-decouple-authz-from-wire upstream-blocked-remove-challenge-response)
+(normally r-propagate-remove-challenge-response-from-decouple-authz-from-wire-stale-v1 stale-v1-decouple-authz-from-wire upstream-blocked-remove-challenge-response)
+(normally r-propagate-remove-challenge-response-from-decouple-authz-from-wire-timeout-v1 timeout-v1-decouple-authz-from-wire upstream-blocked-remove-challenge-response)
+
+(claims agent:hugo
+  :at "2026-06-06T05:24:00Z"
+  (given authz-decoupled-test-002-green))
+
+(claims agent:hugo
+  :at "2026-06-06T05:24:00Z"
+  (given completed-decouple-authz-from-wire))
+
+(claims agent:hugo
+  :at "2026-06-06T05:25:02Z"
+  (given claim-v1-remove-challenge-response)
+  (normally r-cl-state-v1-remove-challenge-response claim-v1-remove-challenge-response state-claimed-v1-remove-challenge-response)
+  (normally r-cl-chain-v1-remove-challenge-response state-claimed-v1-remove-challenge-response claimed-remove-challenge-response)
+)
+
+;; Propagation rules: failures in 'remove-challenge-response' block downstream tasks
+(normally r-propagate-slice-1-tests-from-remove-challenge-response-failed failed-remove-challenge-response upstream-blocked-slice-1-tests)
+(normally r-propagate-slice-1-tests-from-remove-challenge-response-permanently-failed permanently-failed-remove-challenge-response upstream-blocked-slice-1-tests)
+(normally r-propagate-slice-1-tests-from-remove-challenge-response-stale-v1 stale-v1-remove-challenge-response upstream-blocked-slice-1-tests)
+(normally r-propagate-slice-1-tests-from-remove-challenge-response-timeout-v1 timeout-v1-remove-challenge-response upstream-blocked-slice-1-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T05:25:44Z"
+  (given test-009-guard-green))
+
+(claims agent:hugo
+  :at "2026-06-06T05:25:44Z"
+  (given completed-remove-challenge-response))
+
+(claims agent:hugo
+  :at "2026-06-06T05:26:44Z"
+  (given slice-1-coverage-42-tests))
+
+(claims agent:hugo
+  :at "2026-06-06T05:26:44Z"
+  (given completed-slice-1-tests))
+
+(claims agent:reviewer
+  :at "2026-06-06T05:27:06Z"
+  (given claim-v1-slice-1-review)
+  (normally r-cl-state-v1-slice-1-review claim-v1-slice-1-review state-claimed-v1-slice-1-review)
+  (normally r-cl-chain-v1-slice-1-review state-claimed-v1-slice-1-review claimed-slice-1-review)
+)
+
+;; Propagation rules: failures in 'slice-1-review' block downstream tasks
+(normally r-propagate-extract-hub-core-from-slice-1-review-failed failed-slice-1-review upstream-blocked-extract-hub-core)
+(normally r-propagate-extract-hub-core-from-slice-1-review-permanently-failed permanently-failed-slice-1-review upstream-blocked-extract-hub-core)
+(normally r-propagate-extract-hub-core-from-slice-1-review-stale-v1 stale-v1-slice-1-review upstream-blocked-extract-hub-core)
+(normally r-propagate-extract-hub-core-from-slice-1-review-timeout-v1 timeout-v1-slice-1-review upstream-blocked-extract-hub-core)
+(normally r-propagate-hark-one-transport-from-slice-1-review-failed failed-slice-1-review upstream-blocked-hark-one-transport)
+(normally r-propagate-hark-one-transport-from-slice-1-review-permanently-failed permanently-failed-slice-1-review upstream-blocked-hark-one-transport)
+(normally r-propagate-hark-one-transport-from-slice-1-review-stale-v1 stale-v1-slice-1-review upstream-blocked-hark-one-transport)
+(normally r-propagate-hark-one-transport-from-slice-1-review-timeout-v1 timeout-v1-slice-1-review upstream-blocked-hark-one-transport)
+(normally r-propagate-http-message-signatures-from-slice-1-review-failed failed-slice-1-review upstream-blocked-http-message-signatures)
+(normally r-propagate-http-message-signatures-from-slice-1-review-permanently-failed permanently-failed-slice-1-review upstream-blocked-http-message-signatures)
+(normally r-propagate-http-message-signatures-from-slice-1-review-stale-v1 stale-v1-slice-1-review upstream-blocked-http-message-signatures)
+(normally r-propagate-http-message-signatures-from-slice-1-review-timeout-v1 timeout-v1-slice-1-review upstream-blocked-http-message-signatures)
+(normally r-propagate-optional-dialects-advert-from-slice-1-review-failed failed-slice-1-review upstream-blocked-optional-dialects-advert)
+(normally r-propagate-optional-dialects-advert-from-slice-1-review-permanently-failed permanently-failed-slice-1-review upstream-blocked-optional-dialects-advert)
+(normally r-propagate-optional-dialects-advert-from-slice-1-review-stale-v1 stale-v1-slice-1-review upstream-blocked-optional-dialects-advert)
+(normally r-propagate-optional-dialects-advert-from-slice-1-review-timeout-v1 timeout-v1-slice-1-review upstream-blocked-optional-dialects-advert)
+(normally r-propagate-selection-algorithm-from-slice-1-review-failed failed-slice-1-review upstream-blocked-selection-algorithm)
+(normally r-propagate-selection-algorithm-from-slice-1-review-permanently-failed permanently-failed-slice-1-review upstream-blocked-selection-algorithm)
+(normally r-propagate-selection-algorithm-from-slice-1-review-stale-v1 stale-v1-slice-1-review upstream-blocked-selection-algorithm)
+(normally r-propagate-selection-algorithm-from-slice-1-review-timeout-v1 timeout-v1-slice-1-review upstream-blocked-selection-algorithm)
+
+(claims agent:reviewer
+  :at "2026-06-06T05:32:50Z"
+  (given slice-1-review-non-blocking-hardened))
+
+(claims agent:reviewer
+  :at "2026-06-06T05:32:50Z"
+  (given completed-slice-1-review))
+
+(claims agent:hugo
+  :at "2026-06-06T05:38:45Z"
+  (given claim-v1-crypto-fuzz-property)
+  (normally r-cl-state-v1-crypto-fuzz-property claim-v1-crypto-fuzz-property state-claimed-v1-crypto-fuzz-property)
+  (normally r-cl-chain-v1-crypto-fuzz-property state-claimed-v1-crypto-fuzz-property claimed-crypto-fuzz-property)
+)
+
+;; Propagation rules: failures in 'crypto-fuzz-property' block downstream tasks
+(normally r-propagate-final-tier1-adversarial-review-from-crypto-fuzz-property-failed failed-crypto-fuzz-property upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-crypto-fuzz-property-permanently-failed permanently-failed-crypto-fuzz-property upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-crypto-fuzz-property-stale-v1 stale-v1-crypto-fuzz-property upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-crypto-fuzz-property-timeout-v1 timeout-v1-crypto-fuzz-property upstream-blocked-final-tier1-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-06-06T05:39:58Z"
+  (given fuzz-20k-zero-verify-and-pass))
+
+(claims agent:hugo
+  :at "2026-06-06T05:39:58Z"
+  (given completed-crypto-fuzz-property))
+
+(claims agent:hugo
+  :at "2026-06-06T05:39:58Z"
+  (given claim-v1-obs-signature-verify)
+  (normally r-cl-state-v1-obs-signature-verify claim-v1-obs-signature-verify state-claimed-v1-obs-signature-verify)
+  (normally r-cl-chain-v1-obs-signature-verify state-claimed-v1-obs-signature-verify claimed-obs-signature-verify)
+)
+
+(claims agent:hugo
+  :at "2026-06-06T05:42:16Z"
+  (given obs-001-verify-metrics-wired))
+
+(claims agent:hugo
+  :at "2026-06-06T05:42:16Z"
+  (given completed-obs-signature-verify))
+
+(claims agent:hugo
+  :at "2026-06-06T05:45:53Z"
+  (given claim-v1-optional-dialects-advert)
+  (normally r-cl-state-v1-optional-dialects-advert claim-v1-optional-dialects-advert state-claimed-v1-optional-dialects-advert)
+  (normally r-cl-chain-v1-optional-dialects-advert state-claimed-v1-optional-dialects-advert claimed-optional-dialects-advert)
+)
+
+;; Propagation rules: failures in 'optional-dialects-advert' block downstream tasks
+(normally r-propagate-selection-algorithm-from-optional-dialects-advert-failed failed-optional-dialects-advert upstream-blocked-selection-algorithm)
+(normally r-propagate-selection-algorithm-from-optional-dialects-advert-permanently-failed permanently-failed-optional-dialects-advert upstream-blocked-selection-algorithm)
+(normally r-propagate-selection-algorithm-from-optional-dialects-advert-stale-v1 stale-v1-optional-dialects-advert upstream-blocked-selection-algorithm)
+(normally r-propagate-selection-algorithm-from-optional-dialects-advert-timeout-v1 timeout-v1-optional-dialects-advert upstream-blocked-selection-algorithm)
+
+(claims agent:hugo
+  :at "2026-06-06T05:46:41Z"
+  (given test-005-authorized-subset-green))
+
+(claims agent:hugo
+  :at "2026-06-06T05:46:41Z"
+  (given completed-optional-dialects-advert))
+
+(claims agent:hugo
+  :at "2026-06-06T05:46:53Z"
+  (given claim-v1-selection-algorithm)
+  (normally r-cl-state-v1-selection-algorithm claim-v1-selection-algorithm state-claimed-v1-selection-algorithm)
+  (normally r-cl-chain-v1-selection-algorithm state-claimed-v1-selection-algorithm claimed-selection-algorithm)
+)
+
+;; Propagation rules: failures in 'selection-algorithm' block downstream tasks
+(normally r-propagate-obs-routing-latency-from-selection-algorithm-failed failed-selection-algorithm upstream-blocked-obs-routing-latency)
+(normally r-propagate-obs-routing-latency-from-selection-algorithm-permanently-failed permanently-failed-selection-algorithm upstream-blocked-obs-routing-latency)
+(normally r-propagate-obs-routing-latency-from-selection-algorithm-stale-v1 stale-v1-selection-algorithm upstream-blocked-obs-routing-latency)
+(normally r-propagate-obs-routing-latency-from-selection-algorithm-timeout-v1 timeout-v1-selection-algorithm upstream-blocked-obs-routing-latency)
+(normally r-propagate-routing-readdress-from-selection-algorithm-failed failed-selection-algorithm upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-selection-algorithm-permanently-failed permanently-failed-selection-algorithm upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-selection-algorithm-stale-v1 stale-v1-selection-algorithm upstream-blocked-routing-readdress)
+(normally r-propagate-routing-readdress-from-selection-algorithm-timeout-v1 timeout-v1-selection-algorithm upstream-blocked-routing-readdress)
+
+(claims agent:hugo
+  :at "2026-06-06T05:49:35Z"
+  (given selection-audit-and-nfr-002-green))
+
+(claims agent:hugo
+  :at "2026-06-06T05:49:35Z"
+  (given completed-selection-algorithm))
+
+(claims agent:hugo
+  :at "2026-06-06T05:49:50Z"
+  (given claim-v1-obs-routing-latency)
+  (normally r-cl-state-v1-obs-routing-latency claim-v1-obs-routing-latency state-claimed-v1-obs-routing-latency)
+  (normally r-cl-chain-v1-obs-routing-latency state-claimed-v1-obs-routing-latency claimed-obs-routing-latency)
+)
+
+(claims agent:hugo
+  :at "2026-06-06T05:51:04Z"
+  (given obs-003-selection-latency-green))
+
+(claims agent:hugo
+  :at "2026-06-06T05:51:04Z"
+  (given completed-obs-routing-latency))
+
+(claims agent:hugo
+  :at "2026-06-06T05:51:47Z"
+  (given claim-v1-routing-readdress)
+  (normally r-cl-state-v1-routing-readdress claim-v1-routing-readdress state-claimed-v1-routing-readdress)
+  (normally r-cl-chain-v1-routing-readdress state-claimed-v1-routing-readdress claimed-routing-readdress)
+)
+
+;; Propagation rules: failures in 'routing-readdress' block downstream tasks
+(normally r-propagate-no-handler-error-model-from-routing-readdress-failed failed-routing-readdress upstream-blocked-no-handler-error-model)
+(normally r-propagate-no-handler-error-model-from-routing-readdress-permanently-failed permanently-failed-routing-readdress upstream-blocked-no-handler-error-model)
+(normally r-propagate-no-handler-error-model-from-routing-readdress-stale-v1 stale-v1-routing-readdress upstream-blocked-no-handler-error-model)
+(normally r-propagate-no-handler-error-model-from-routing-readdress-timeout-v1 timeout-v1-routing-readdress upstream-blocked-no-handler-error-model)
+(normally r-propagate-receipts-exactly-once-from-routing-readdress-failed failed-routing-readdress upstream-blocked-receipts-exactly-once)
+(normally r-propagate-receipts-exactly-once-from-routing-readdress-permanently-failed permanently-failed-routing-readdress upstream-blocked-receipts-exactly-once)
+(normally r-propagate-receipts-exactly-once-from-routing-readdress-stale-v1 stale-v1-routing-readdress upstream-blocked-receipts-exactly-once)
+(normally r-propagate-receipts-exactly-once-from-routing-readdress-timeout-v1 timeout-v1-routing-readdress upstream-blocked-receipts-exactly-once)
+
+(claims agent:hugo
+  :at "2026-06-06T05:52:21Z"
+  (given unclaim-v2-routing-readdress)
+  (normally r-ucl-state-v2-routing-readdress unclaim-v2-routing-readdress state-unclaimed-v2-routing-readdress)
+  (normally r-ucl-cancel-v1-routing-readdress unclaim-v2-routing-readdress (not state-claimed-v1-routing-readdress))
+  (prefer r-ucl-cancel-v1-routing-readdress r-cl-state-v1-routing-readdress)
+  (normally r-ucl-unclaimed-v2-routing-readdress unclaim-v2-routing-readdress (not claimed-routing-readdress))
+  (prefer r-ucl-unclaimed-v2-routing-readdress r-cl-chain-v1-routing-readdress)
+)
+
+(claims agent:hugo
+  :at "2026-06-06T06:02:23Z"
+  (given readdress-mints-canonical-inject-thread-removed))
+
+(claims agent:hugo
+  :at "2026-06-06T06:02:23Z"
+  (given completed-routing-readdress))
+
+(claims agent:hugo
+  :at "2026-06-06T06:03:26Z"
+  (given claim-v1-receipts-exactly-once)
+  (normally r-cl-state-v1-receipts-exactly-once claim-v1-receipts-exactly-once state-claimed-v1-receipts-exactly-once)
+  (normally r-cl-chain-v1-receipts-exactly-once state-claimed-v1-receipts-exactly-once claimed-receipts-exactly-once)
+)
+
+;; Propagation rules: failures in 'receipts-exactly-once' block downstream tasks
+(normally r-propagate-slice-2-tests-from-receipts-exactly-once-failed failed-receipts-exactly-once upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-receipts-exactly-once-permanently-failed permanently-failed-receipts-exactly-once upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-receipts-exactly-once-stale-v1 stale-v1-receipts-exactly-once upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-receipts-exactly-once-timeout-v1 timeout-v1-receipts-exactly-once upstream-blocked-slice-2-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T06:04:37Z"
+  (given lease-fencing-core-6-tests-green))
+
+(claims agent:hugo
+  :at "2026-06-06T06:21:19Z"
+  (given exactly-once-fencing-redispatch-sweep-cap))
+
+(claims agent:hugo
+  :at "2026-06-06T06:21:19Z"
+  (given completed-receipts-exactly-once))
+
+(claims agent:hugo
+  :at "2026-06-06T06:21:41Z"
+  (given claim-v1-no-handler-error-model)
+  (normally r-cl-state-v1-no-handler-error-model claim-v1-no-handler-error-model state-claimed-v1-no-handler-error-model)
+  (normally r-cl-chain-v1-no-handler-error-model state-claimed-v1-no-handler-error-model claimed-no-handler-error-model)
+)
+
+;; Propagation rules: failures in 'no-handler-error-model' block downstream tasks
+(normally r-propagate-slice-2-tests-from-no-handler-error-model-failed failed-no-handler-error-model upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-no-handler-error-model-permanently-failed permanently-failed-no-handler-error-model upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-no-handler-error-model-stale-v1 stale-v1-no-handler-error-model upstream-blocked-slice-2-tests)
+(normally r-propagate-slice-2-tests-from-no-handler-error-model-timeout-v1 timeout-v1-no-handler-error-model upstream-blocked-slice-2-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T06:25:37Z"
+  (given no-handler-and-failure-receipt-con-003))
+
+(claims agent:hugo
+  :at "2026-06-06T06:25:37Z"
+  (given completed-no-handler-error-model))
+
+(claims agent:hugo
+  :at "2026-06-06T06:26:27Z"
+  (given claim-v1-slice-2-tests)
+  (normally r-cl-state-v1-slice-2-tests claim-v1-slice-2-tests state-claimed-v1-slice-2-tests)
+  (normally r-cl-chain-v1-slice-2-tests state-claimed-v1-slice-2-tests claimed-slice-2-tests)
+)
+
+;; Propagation rules: failures in 'slice-2-tests' block downstream tasks
+(normally r-propagate-obs-exactly-once-violations-from-slice-2-tests-failed failed-slice-2-tests upstream-blocked-obs-exactly-once-violations)
+(normally r-propagate-obs-exactly-once-violations-from-slice-2-tests-permanently-failed permanently-failed-slice-2-tests upstream-blocked-obs-exactly-once-violations)
+(normally r-propagate-obs-exactly-once-violations-from-slice-2-tests-stale-v1 stale-v1-slice-2-tests upstream-blocked-obs-exactly-once-violations)
+(normally r-propagate-obs-exactly-once-violations-from-slice-2-tests-timeout-v1 timeout-v1-slice-2-tests upstream-blocked-obs-exactly-once-violations)
+(normally r-propagate-slice-2-adversarial-review-from-slice-2-tests-failed failed-slice-2-tests upstream-blocked-slice-2-adversarial-review)
+(normally r-propagate-slice-2-adversarial-review-from-slice-2-tests-permanently-failed permanently-failed-slice-2-tests upstream-blocked-slice-2-adversarial-review)
+(normally r-propagate-slice-2-adversarial-review-from-slice-2-tests-stale-v1 stale-v1-slice-2-tests upstream-blocked-slice-2-adversarial-review)
+(normally r-propagate-slice-2-adversarial-review-from-slice-2-tests-timeout-v1 timeout-v1-slice-2-tests upstream-blocked-slice-2-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-06-06T06:26:59Z"
+  (given slice-2-test-004-005-007-green))
+
+(claims agent:hugo
+  :at "2026-06-06T06:26:59Z"
+  (given completed-slice-2-tests))
+
+(claims agent:hugo
+  :at "2026-06-06T06:28:31Z"
+  (given obs-002-counters-green))
+
+(claims agent:hugo
+  :at "2026-06-06T06:28:31Z"
+  (given completed-obs-exactly-once-violations))
+
+(claims agent:reviewer
+  :at "2026-06-06T06:28:51Z"
+  (given claim-v1-slice-2-adversarial-review)
+  (normally r-cl-state-v1-slice-2-adversarial-review claim-v1-slice-2-adversarial-review state-claimed-v1-slice-2-adversarial-review)
+  (normally r-cl-chain-v1-slice-2-adversarial-review state-claimed-v1-slice-2-adversarial-review claimed-slice-2-adversarial-review)
+)
+
+;; Propagation rules: failures in 'slice-2-adversarial-review' block downstream tasks
+(normally r-propagate-final-tier1-adversarial-review-from-slice-2-adversarial-review-failed failed-slice-2-adversarial-review upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-2-adversarial-review-permanently-failed permanently-failed-slice-2-adversarial-review upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-2-adversarial-review-stale-v1 stale-v1-slice-2-adversarial-review upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-2-adversarial-review-timeout-v1 timeout-v1-slice-2-adversarial-review upstream-blocked-final-tier1-adversarial-review)
+
+(claims agent:reviewer
+  :at "2026-06-06T06:53:16Z"
+  (given slice-2-review-converged-non-blocking))
+
+(claims agent:reviewer
+  :at "2026-06-06T06:53:16Z"
+  (given completed-slice-2-adversarial-review))
+
+(claims agent:hugo
+  :at "2026-06-06T06:54:41Z"
+  (given claim-v1-http-message-signatures)
+  (normally r-cl-state-v1-http-message-signatures claim-v1-http-message-signatures state-claimed-v1-http-message-signatures)
+  (normally r-cl-chain-v1-http-message-signatures state-claimed-v1-http-message-signatures claimed-http-message-signatures)
+)
+
+;; Propagation rules: failures in 'http-message-signatures' block downstream tasks
+(normally r-propagate-eddsa-jwt-alt-from-http-message-signatures-failed failed-http-message-signatures upstream-blocked-eddsa-jwt-alt)
+(normally r-propagate-eddsa-jwt-alt-from-http-message-signatures-permanently-failed permanently-failed-http-message-signatures upstream-blocked-eddsa-jwt-alt)
+(normally r-propagate-eddsa-jwt-alt-from-http-message-signatures-stale-v1 stale-v1-http-message-signatures upstream-blocked-eddsa-jwt-alt)
+(normally r-propagate-eddsa-jwt-alt-from-http-message-signatures-timeout-v1 timeout-v1-http-message-signatures upstream-blocked-eddsa-jwt-alt)
+(normally r-propagate-http-replay-defense-from-http-message-signatures-failed failed-http-message-signatures upstream-blocked-http-replay-defense)
+(normally r-propagate-http-replay-defense-from-http-message-signatures-permanently-failed permanently-failed-http-message-signatures upstream-blocked-http-replay-defense)
+(normally r-propagate-http-replay-defense-from-http-message-signatures-stale-v1 stale-v1-http-message-signatures upstream-blocked-http-replay-defense)
+(normally r-propagate-http-replay-defense-from-http-message-signatures-timeout-v1 timeout-v1-http-message-signatures upstream-blocked-http-replay-defense)
+(normally r-propagate-idempotency-key-header-from-http-message-signatures-failed failed-http-message-signatures upstream-blocked-idempotency-key-header)
+(normally r-propagate-idempotency-key-header-from-http-message-signatures-permanently-failed permanently-failed-http-message-signatures upstream-blocked-idempotency-key-header)
+(normally r-propagate-idempotency-key-header-from-http-message-signatures-stale-v1 stale-v1-http-message-signatures upstream-blocked-idempotency-key-header)
+(normally r-propagate-idempotency-key-header-from-http-message-signatures-timeout-v1 timeout-v1-http-message-signatures upstream-blocked-idempotency-key-header)
+(normally r-propagate-problem-details-errors-from-http-message-signatures-failed failed-http-message-signatures upstream-blocked-problem-details-errors)
+(normally r-propagate-problem-details-errors-from-http-message-signatures-permanently-failed permanently-failed-http-message-signatures upstream-blocked-problem-details-errors)
+(normally r-propagate-problem-details-errors-from-http-message-signatures-stale-v1 stale-v1-http-message-signatures upstream-blocked-problem-details-errors)
+(normally r-propagate-problem-details-errors-from-http-message-signatures-timeout-v1 timeout-v1-http-message-signatures upstream-blocked-problem-details-errors)
+(normally r-propagate-rate-limit-headers-from-http-message-signatures-failed failed-http-message-signatures upstream-blocked-rate-limit-headers)
+(normally r-propagate-rate-limit-headers-from-http-message-signatures-permanently-failed permanently-failed-http-message-signatures upstream-blocked-rate-limit-headers)
+(normally r-propagate-rate-limit-headers-from-http-message-signatures-stale-v1 stale-v1-http-message-signatures upstream-blocked-rate-limit-headers)
+(normally r-propagate-rate-limit-headers-from-http-message-signatures-timeout-v1 timeout-v1-http-message-signatures upstream-blocked-rate-limit-headers)
+
+(claims agent:hugo
+  :at "2026-06-06T07:01:30Z"
+  (given rfc9421-verify-and-ingress-wired))
+
+(claims agent:hugo
+  :at "2026-06-06T07:01:30Z"
+  (given completed-http-message-signatures))
+
+(claims agent:hugo
+  :at "2026-06-06T07:01:54Z"
+  (given claim-v1-problem-details-errors)
+  (normally r-cl-state-v1-problem-details-errors claim-v1-problem-details-errors state-claimed-v1-problem-details-errors)
+  (normally r-cl-chain-v1-problem-details-errors state-claimed-v1-problem-details-errors claimed-problem-details-errors)
+)
+
+;; Propagation rules: failures in 'problem-details-errors' block downstream tasks
+(normally r-propagate-slice-3-tests-from-problem-details-errors-failed failed-problem-details-errors upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-problem-details-errors-permanently-failed permanently-failed-problem-details-errors upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-problem-details-errors-stale-v1 stale-v1-problem-details-errors upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-problem-details-errors-timeout-v1 timeout-v1-problem-details-errors upstream-blocked-slice-3-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:02:55Z"
+  (given problem-details-rfc9457-tested))
+
+(claims agent:hugo
+  :at "2026-06-06T07:02:55Z"
+  (given completed-problem-details-errors))
+
+(claims agent:hugo
+  :at "2026-06-06T07:03:36Z"
+  (given claim-v1-http-replay-defense)
+  (normally r-cl-state-v1-http-replay-defense claim-v1-http-replay-defense state-claimed-v1-http-replay-defense)
+  (normally r-cl-chain-v1-http-replay-defense state-claimed-v1-http-replay-defense claimed-http-replay-defense)
+)
+
+;; Propagation rules: failures in 'http-replay-defense' block downstream tasks
+(normally r-propagate-slice-3-tests-from-http-replay-defense-failed failed-http-replay-defense upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-http-replay-defense-permanently-failed permanently-failed-http-replay-defense upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-http-replay-defense-stale-v1 stale-v1-http-replay-defense upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-http-replay-defense-timeout-v1 timeout-v1-http-replay-defense upstream-blocked-slice-3-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:06:08Z"
+  (given nonce-store-replay-defense-wired))
+
+(claims agent:hugo
+  :at "2026-06-06T07:06:08Z"
+  (given completed-http-replay-defense))
+
+(claims agent:hugo
+  :at "2026-06-06T07:19:08Z"
+  (given claim-v1-eddsa-jwt-alt)
+  (normally r-cl-state-v1-eddsa-jwt-alt claim-v1-eddsa-jwt-alt state-claimed-v1-eddsa-jwt-alt)
+  (normally r-cl-chain-v1-eddsa-jwt-alt state-claimed-v1-eddsa-jwt-alt claimed-eddsa-jwt-alt)
+)
+
+;; Propagation rules: failures in 'eddsa-jwt-alt' block downstream tasks
+(normally r-propagate-slice-3-tests-from-eddsa-jwt-alt-failed failed-eddsa-jwt-alt upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-eddsa-jwt-alt-permanently-failed permanently-failed-eddsa-jwt-alt upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-eddsa-jwt-alt-stale-v1 stale-v1-eddsa-jwt-alt upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-eddsa-jwt-alt-timeout-v1 timeout-v1-eddsa-jwt-alt upstream-blocked-slice-3-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:19:32Z"
+  (given eddsa-jwt-deferred-v1-rfc9421-only))
+
+(claims agent:hugo
+  :at "2026-06-06T07:19:32Z"
+  (given completed-eddsa-jwt-alt))
+
+(claims agent:hugo
+  :at "2026-06-06T07:19:58Z"
+  (given claim-v1-idempotency-key-header)
+  (normally r-cl-state-v1-idempotency-key-header claim-v1-idempotency-key-header state-claimed-v1-idempotency-key-header)
+  (normally r-cl-chain-v1-idempotency-key-header state-claimed-v1-idempotency-key-header claimed-idempotency-key-header)
+)
+
+;; Propagation rules: failures in 'idempotency-key-header' block downstream tasks
+(normally r-propagate-slice-3-tests-from-idempotency-key-header-failed failed-idempotency-key-header upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-idempotency-key-header-permanently-failed permanently-failed-idempotency-key-header upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-idempotency-key-header-stale-v1 stale-v1-idempotency-key-header upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-idempotency-key-header-timeout-v1 timeout-v1-idempotency-key-header upstream-blocked-slice-3-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:21:18Z"
+  (given idempotency-bound-keyid-digest))
+
+(claims agent:hugo
+  :at "2026-06-06T07:21:18Z"
+  (given completed-idempotency-key-header))
+
+(claims agent:hugo
+  :at "2026-06-06T07:21:18Z"
+  (given claim-v1-rate-limit-headers)
+  (normally r-cl-state-v1-rate-limit-headers claim-v1-rate-limit-headers state-claimed-v1-rate-limit-headers)
+  (normally r-cl-chain-v1-rate-limit-headers state-claimed-v1-rate-limit-headers claimed-rate-limit-headers)
+)
+
+;; Propagation rules: failures in 'rate-limit-headers' block downstream tasks
+(normally r-propagate-slice-3-tests-from-rate-limit-headers-failed failed-rate-limit-headers upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-rate-limit-headers-permanently-failed permanently-failed-rate-limit-headers upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-rate-limit-headers-stale-v1 stale-v1-rate-limit-headers upstream-blocked-slice-3-tests)
+(normally r-propagate-slice-3-tests-from-rate-limit-headers-timeout-v1 timeout-v1-rate-limit-headers upstream-blocked-slice-3-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:25:28Z"
+  (given ingress-rate-limit-429-and-obs-004))
+
+(claims agent:hugo
+  :at "2026-06-06T07:25:28Z"
+  (given completed-rate-limit-headers))
+
+(claims agent:hugo
+  :at "2026-06-06T07:26:21Z"
+  (given claim-v1-slice-3-tests)
+  (normally r-cl-state-v1-slice-3-tests claim-v1-slice-3-tests state-claimed-v1-slice-3-tests)
+  (normally r-cl-chain-v1-slice-3-tests state-claimed-v1-slice-3-tests claimed-slice-3-tests)
+)
+
+;; Propagation rules: failures in 'slice-3-tests' block downstream tasks
+(normally r-propagate-final-tier1-adversarial-review-from-slice-3-tests-failed failed-slice-3-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-3-tests-permanently-failed permanently-failed-slice-3-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-3-tests-stale-v1 stale-v1-slice-3-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-3-tests-timeout-v1 timeout-v1-slice-3-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-obs-http-ingress-from-slice-3-tests-failed failed-slice-3-tests upstream-blocked-obs-http-ingress)
+(normally r-propagate-obs-http-ingress-from-slice-3-tests-permanently-failed permanently-failed-slice-3-tests upstream-blocked-obs-http-ingress)
+(normally r-propagate-obs-http-ingress-from-slice-3-tests-stale-v1 stale-v1-slice-3-tests upstream-blocked-obs-http-ingress)
+(normally r-propagate-obs-http-ingress-from-slice-3-tests-timeout-v1 timeout-v1-slice-3-tests upstream-blocked-obs-http-ingress)
+(normally r-propagate-webhook-source-config-from-slice-3-tests-failed failed-slice-3-tests upstream-blocked-webhook-source-config)
+(normally r-propagate-webhook-source-config-from-slice-3-tests-permanently-failed permanently-failed-slice-3-tests upstream-blocked-webhook-source-config)
+(normally r-propagate-webhook-source-config-from-slice-3-tests-stale-v1 stale-v1-slice-3-tests upstream-blocked-webhook-source-config)
+(normally r-propagate-webhook-source-config-from-slice-3-tests-timeout-v1 timeout-v1-slice-3-tests upstream-blocked-webhook-source-config)
+
+(claims agent:hugo
+  :at "2026-06-06T07:27:01Z"
+  (given slice-3-component-coverage-test-006))
+
+(claims agent:hugo
+  :at "2026-06-06T07:27:01Z"
+  (given completed-slice-3-tests))
+
+(claims agent:hugo
+  :at "2026-06-06T07:27:01Z"
+  (given claim-v1-obs-http-ingress)
+  (normally r-cl-state-v1-obs-http-ingress claim-v1-obs-http-ingress state-claimed-v1-obs-http-ingress)
+  (normally r-cl-chain-v1-obs-http-ingress state-claimed-v1-obs-http-ingress claimed-obs-http-ingress)
+)
+
+(claims agent:hugo
+  :at "2026-06-06T07:27:01Z"
+  (given obs-004-ingress-rejections-implemented))
+
+(claims agent:hugo
+  :at "2026-06-06T07:27:02Z"
+  (given completed-obs-http-ingress))
+
+(claims agent:hugo
+  :at "2026-06-06T07:28:02Z"
+  (given claim-v1-webhook-source-config)
+  (normally r-cl-state-v1-webhook-source-config claim-v1-webhook-source-config state-claimed-v1-webhook-source-config)
+  (normally r-cl-chain-v1-webhook-source-config state-claimed-v1-webhook-source-config claimed-webhook-source-config)
+)
+
+;; Propagation rules: failures in 'webhook-source-config' block downstream tasks
+(normally r-propagate-webhook-hmac-auth-from-webhook-source-config-failed failed-webhook-source-config upstream-blocked-webhook-hmac-auth)
+(normally r-propagate-webhook-hmac-auth-from-webhook-source-config-permanently-failed permanently-failed-webhook-source-config upstream-blocked-webhook-hmac-auth)
+(normally r-propagate-webhook-hmac-auth-from-webhook-source-config-stale-v1 stale-v1-webhook-source-config upstream-blocked-webhook-hmac-auth)
+(normally r-propagate-webhook-hmac-auth-from-webhook-source-config-timeout-v1 timeout-v1-webhook-source-config upstream-blocked-webhook-hmac-auth)
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given webhook-source-config-core-tested))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given completed-webhook-source-config))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given claim-v1-webhook-hmac-auth)
+  (normally r-cl-state-v1-webhook-hmac-auth claim-v1-webhook-hmac-auth state-claimed-v1-webhook-hmac-auth)
+  (normally r-cl-chain-v1-webhook-hmac-auth state-claimed-v1-webhook-hmac-auth claimed-webhook-hmac-auth)
+)
+
+;; Propagation rules: failures in 'webhook-hmac-auth' block downstream tasks
+(normally r-propagate-webhook-on-behalf-mint-from-webhook-hmac-auth-failed failed-webhook-hmac-auth upstream-blocked-webhook-on-behalf-mint)
+(normally r-propagate-webhook-on-behalf-mint-from-webhook-hmac-auth-permanently-failed permanently-failed-webhook-hmac-auth upstream-blocked-webhook-on-behalf-mint)
+(normally r-propagate-webhook-on-behalf-mint-from-webhook-hmac-auth-stale-v1 stale-v1-webhook-hmac-auth upstream-blocked-webhook-on-behalf-mint)
+(normally r-propagate-webhook-on-behalf-mint-from-webhook-hmac-auth-timeout-v1 timeout-v1-webhook-hmac-auth upstream-blocked-webhook-on-behalf-mint)
+(normally r-propagate-webhook-payload-bounds-from-webhook-hmac-auth-failed failed-webhook-hmac-auth upstream-blocked-webhook-payload-bounds)
+(normally r-propagate-webhook-payload-bounds-from-webhook-hmac-auth-permanently-failed permanently-failed-webhook-hmac-auth upstream-blocked-webhook-payload-bounds)
+(normally r-propagate-webhook-payload-bounds-from-webhook-hmac-auth-stale-v1 stale-v1-webhook-hmac-auth upstream-blocked-webhook-payload-bounds)
+(normally r-propagate-webhook-payload-bounds-from-webhook-hmac-auth-timeout-v1 timeout-v1-webhook-hmac-auth upstream-blocked-webhook-payload-bounds)
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given webhook-hmac-auth-core-tested))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given completed-webhook-hmac-auth))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given claim-v1-webhook-on-behalf-mint)
+  (normally r-cl-state-v1-webhook-on-behalf-mint claim-v1-webhook-on-behalf-mint state-claimed-v1-webhook-on-behalf-mint)
+  (normally r-cl-chain-v1-webhook-on-behalf-mint state-claimed-v1-webhook-on-behalf-mint claimed-webhook-on-behalf-mint)
+)
+
+;; Propagation rules: failures in 'webhook-on-behalf-mint' block downstream tasks
+(normally r-propagate-slice-4-tests-from-webhook-on-behalf-mint-failed failed-webhook-on-behalf-mint upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-on-behalf-mint-permanently-failed permanently-failed-webhook-on-behalf-mint upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-on-behalf-mint-stale-v1 stale-v1-webhook-on-behalf-mint upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-on-behalf-mint-timeout-v1 timeout-v1-webhook-on-behalf-mint upstream-blocked-slice-4-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given webhook-on-behalf-mint-core-tested))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given completed-webhook-on-behalf-mint))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given claim-v1-webhook-payload-bounds)
+  (normally r-cl-state-v1-webhook-payload-bounds claim-v1-webhook-payload-bounds state-claimed-v1-webhook-payload-bounds)
+  (normally r-cl-chain-v1-webhook-payload-bounds state-claimed-v1-webhook-payload-bounds claimed-webhook-payload-bounds)
+)
+
+;; Propagation rules: failures in 'webhook-payload-bounds' block downstream tasks
+(normally r-propagate-slice-4-tests-from-webhook-payload-bounds-failed failed-webhook-payload-bounds upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-payload-bounds-permanently-failed permanently-failed-webhook-payload-bounds upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-payload-bounds-stale-v1 stale-v1-webhook-payload-bounds upstream-blocked-slice-4-tests)
+(normally r-propagate-slice-4-tests-from-webhook-payload-bounds-timeout-v1 timeout-v1-webhook-payload-bounds upstream-blocked-slice-4-tests)
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given webhook-payload-bounds-core-tested))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:28Z"
+  (given completed-webhook-payload-bounds))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:51Z"
+  (given claim-v1-slice-4-tests)
+  (normally r-cl-state-v1-slice-4-tests claim-v1-slice-4-tests state-claimed-v1-slice-4-tests)
+  (normally r-cl-chain-v1-slice-4-tests state-claimed-v1-slice-4-tests claimed-slice-4-tests)
+)
+
+;; Propagation rules: failures in 'slice-4-tests' block downstream tasks
+(normally r-propagate-final-tier1-adversarial-review-from-slice-4-tests-failed failed-slice-4-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-4-tests-permanently-failed permanently-failed-slice-4-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-4-tests-stale-v1 stale-v1-slice-4-tests upstream-blocked-final-tier1-adversarial-review)
+(normally r-propagate-final-tier1-adversarial-review-from-slice-4-tests-timeout-v1 timeout-v1-slice-4-tests upstream-blocked-final-tier1-adversarial-review)
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:51Z"
+  (given slice-4-router-side-mint-tested-fan-cross-repo))
+
+(claims agent:hugo
+  :at "2026-06-06T07:29:51Z"
+  (given completed-slice-4-tests))
+
+(claims agent:reviewer
+  :at "2026-06-06T07:30:14Z"
+  (given claim-v1-final-tier1-adversarial-review)
+  (normally r-cl-state-v1-final-tier1-adversarial-review claim-v1-final-tier1-adversarial-review state-claimed-v1-final-tier1-adversarial-review)
+  (normally r-cl-chain-v1-final-tier1-adversarial-review state-claimed-v1-final-tier1-adversarial-review claimed-final-tier1-adversarial-review)
+)
+
+(claims agent:reviewer
+  :at "2026-06-06T07:41:06Z"
+  (given final-review-converged-b1-closed))
+
+(claims agent:reviewer
+  :at "2026-06-06T07:41:06Z"
+  (given completed-final-tier1-adversarial-review))

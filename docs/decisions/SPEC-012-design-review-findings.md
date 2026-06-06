@@ -378,5 +378,20 @@ Verified coherent (reviewer NOTES): audience consistency verify↔mint; identity
 model across wire/ingress/webhook resolves to one registry; exactly-once lease
 machinery; gen_server robustness + ETS ownership; crypto_core purity.
 
-`task-final-tier1-adversarial-review` → 1 blocker fixed + tested; focused
-re-confirmation pending.
+`task-final-tier1-adversarial-review` → **CONVERGED (re-confirmed)**. B1 closed;
+no new blocking; the single ingress path can't bypass authz; revoked producers
+refused; no authz/dispatch dialect divergence. Two cosmetic/V1-scope non-blockers
+noted (meta-teach capability gating is a future spec item; 403 detail collapses
+unenrolled/revoked). Completed.
+
+---
+
+# SPEC-012 in-repo implementation: COMPLETE
+
+Slices 0–4 implemented, tested, and adversarially reviewed to convergence across
+7 review rounds (design ×3, slice-1, slice-2 + re-confirm, final + re-confirm).
+293 tests green natively. Remaining work is cross-repo and gated: slice-5
+(hub_core extraction) and slice-6 (hark one-transport), plus the tracked
+integration debt (idempotent dedup → SPEC-011; cowboy HTTP e2e + demo.sh signing
+client; webhook HTTP door + channel fan in hub_core/chat; the inherited
+SPEC-001/SPEC-003 CON-006 envelope-format confirmation).
