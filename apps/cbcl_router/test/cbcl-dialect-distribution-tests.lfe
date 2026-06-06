@@ -548,6 +548,26 @@
       (timer:sleep 20)
       (is-equal 0 (cbcl-agent-registry:inflight-count #"solo")))))
 
+;; TEST-004: a room-addressed ask reaches EXACTLY ONE capable agent (point-to-
+;; point re-address), never both.
+(defun relay-loop (test-pid id)
+  (receive ((tuple 'dispatch-ask _r _b) (! test-pid (tuple 'got id)))))
+
+(deftest exactly-one-agent-receives-routed-ask
+  (start-stack)
+  (let* ((test-pid (self))
+         (a (spawn (lambda () (relay-loop test-pid 'a))))
+         (b (spawn (lambda () (relay-loop test-pid 'b)))))
+    (cbcl-agent-registry:register #"ra" a #"ra" (list #"one-d"))
+    (cbcl-agent-registry:register #"rb" b #"rb" (list #"one-d"))
+    (submit! #"(lang one-d (ask @any \"go\"))" #"prod")
+    ;; exactly one relay reports; a second receive must time out
+    (receive ((tuple 'got _who) 'ok) (after 500 (error 'none-received)))
+    (receive ((tuple 'got who2) (error (tuple 'two-agents-received who2)))
+             (after 200 'ok))
+    (exit a 'normal)
+    (exit b 'normal)))
+
 ;; a silent lease (idle past ttl) is auto-redispatched by the sweep
 (deftest lease-sweep-redispatches-silent-lease
   (start-stack)
