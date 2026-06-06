@@ -34,7 +34,10 @@
          ((=:= recipient 'undefined)
           (tuple 'error 'no-recipient))
          ;; strict per-connection monotonicity rejects replay/reorder
-         ;; (REQ-001 (b)/(c)) before the signature check
+         ;; (REQ-001 (b)/(c)) before the signature check. On in-order WS
+         ;; delivery this high-water mark IS the bounded replay cache: any
+         ;; duplicate or out-of-order seq (<= last_seq) is dropped, so no
+         ;; separate (seq, conn_nonce) cache is needed.
          ((=< seq (mref ctx 'last_seq))
           (tuple 'error 'stale-seq))
          ('true

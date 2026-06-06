@@ -22,11 +22,19 @@
 
 (defun recipient-of (msg)
   (case (maps:get 'kind msg 'unknown)
-    ('simple-message  (maps:get 'recipient msg 'undefined))
+    ('simple-message  (simple-recipient msg))
     ('dialect-message (recipient-of (maps:get 'message msg (map))))
     ('wrapped-message (recipient-of (maps:get 'inner msg (map))))
     ('meta-message    (meta-recipient msg))
     (_                'undefined)))
+
+;; tell/ask carry an explicit recipient (parser-enforced). A recipient-less
+;; terminal (reply/error/ok/cancel/bye) is hub-correlated by thread/receipt, so
+;; its canonical audience is the substrate (CON-002 v0.5.2).
+(defun simple-recipient (msg)
+  (case (maps:get 'recipient msg 'undefined)
+    ('undefined (substrate-handle))
+    (r          r)))
 
 ;; teach is addressed to a named recipient; every other meta op addresses the
 ;; substrate (the hub itself).

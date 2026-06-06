@@ -242,3 +242,34 @@ Non-blocking nits — load-bearing ones folded into **v0.5.2**:
 `task-tier1-design-review` → **converged (no blocking findings)**; completed in
 IMPL-012. Slice-1 now gates only on the human security sign-off (and the
 slice-1-prerequisite inherited-format confirmation).
+
+---
+
+# Slice-1 CODE review (implementation)
+
+Fresh-context adversarial review of the slice-1 *implementation* (codec, envelope,
+verify policy, recipient, hello/PoP, authz, cowboy handler, rebar.config override).
+**Verdict: NON_BLOCKING_ONLY — no blocking correctness/security bug.** The crypto
+core is correct vs v0.5.2: envelope framing length-prefixed (no re-split),
+exact-length decode, check order (recipient fail-closed → strict seq → reconstruct
+from trusted ctx → verify), `last_seq` advances only on success, no-TOCTOU hello
+PoP, fail-closed authz with enrolled-key match, no remaining unsigned/bearer path.
+
+Non-blocking items — disposition:
+
+| # | Finding | Disposition |
+| --- | --- | --- |
+| 2 | a recipient-less `reply` failed closed → would drop legit agent replies | **Fixed** — recipient-less terminals resolve to the substrate (hub-correlated), `cbcl-frame-recipient:simple-recipient`; tests added |
+| 5 | `base64:decode` leniency at hello | **Fixed** — strict mode in `cbcl-hello:decode-key` |
+| 6 | replay-cache vs `last_seq` unclear | **Documented** — monotonic `last_seq` *is* the bounded replay cache on in-order WS (comment in `cbcl-frame-verify`) |
+| 3,4 | no verifier-level re-split / sole-routing-target tests | **Covered indirectly** (codec no-resplit proof + real-crypto cross-hub test); no contrived test added |
+| 7 | enacl override flags | **No action** — build-only; Linux/CI entries verbatim, unchanged |
+| — | `cbcl-authz` pubkey compare not constant-time | **Accepted** — pubkeys are non-secret; flagged for the **webhook HMAC slice** (must use constant-time there) |
+
+**Tracked slice-2 prerequisite (HARD):** `cbcl-dispatcher:inject-thread` still
+mutates producer bytes (the ADR-006(e) anti-pattern). Harmless today (outbound
+dispatch frames aren't hub-signed yet) but becomes **blocking** the moment hub→agent
+frames are signed in the dispatch slice. Slice-2 MUST replace it with hub-side
+lease-state correlation + minting a fresh canonical re-addressed frame.
+
+`task-slice-1-review` → **NON_BLOCKING_ONLY**, cheap items fixed; completed.

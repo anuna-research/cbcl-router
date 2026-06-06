@@ -31,7 +31,9 @@
          (err err))))))
 
 (defun decode-key (b64)
-  (case (catch (base64:decode b64))
+  ;; strict mode: reject non-canonical base64 (canonical-only hygiene). A wrong
+  ;; or malformed key would fail the PoP signature anyway, but we reject early.
+  (case (catch (base64:decode b64 (map 'mode 'strict)))
     (k (when (andalso (is_binary k) (=:= (byte_size k) 32)))
      (tuple 'ok k))
     (_ (tuple 'error 'bad-key))))

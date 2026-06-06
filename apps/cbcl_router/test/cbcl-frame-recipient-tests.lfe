@@ -25,6 +25,17 @@
   (is-equal #"router"
             (cbcl-frame-recipient:extract #"(meta (subscribe (speak? foo)))")))
 
+;;; a reply addressed to an explicit handle resolves to that handle
+(deftest test-extract-reply-explicit-recipient
+  (is-equal #"alice"
+            (cbcl-frame-recipient:extract #"(reply @alice \"done\" :thread \"r-1\")")))
+
+;;; a recipient-less terminal (reply) is hub-correlated → substrate audience
+;;; (CON-002); it must NOT fail closed, else legitimate agent replies are dropped
+(deftest test-extract-reply-without-recipient-targets-substrate
+  (is-equal #"router"
+            (cbcl-frame-recipient:extract #"(reply \"done\" :thread \"r-1\")")))
+
 ;;; an unparseable payload yields 'undefined so the caller fails closed
 (deftest test-extract-unparseable-is-undefined
   (is-equal 'undefined (cbcl-frame-recipient:extract #"this is not cbcl (")))
