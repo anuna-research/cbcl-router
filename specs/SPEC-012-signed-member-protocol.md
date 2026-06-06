@@ -2,7 +2,7 @@
 id: SPEC-012
 title: Unified Signed-Member Protocol — cbcl-router migration and hub consolidation
 status: draft
-version: 0.2.0
+version: 0.3.0
 audience: security, protocol, router implementers, hark/agent SDK authors
 created: 2026-06-06
 source-protocol: ../../handbook/engineering/usdd-agent-protocol.md
@@ -25,7 +25,7 @@ license: CC BY 4.0
 | Document ID | SPEC-012 |
 | Title | Unified Signed-Member Protocol — cbcl-router migration and hub consolidation |
 | Status | draft |
-| Version | 0.2.0 |
+| Version | 0.3.0 |
 | Date | 2026-06-06 |
 | Owners | Anuna Research |
 | Primary audience | Security engineers, router/hub implementers, `[[hark]]` / agent SDK authors |
@@ -268,7 +268,40 @@ A multi-step program across three repos; security-sensitive; do under Tier-1 rev
 
 Each step ships and is verified independently; the HTTP ingress + receipts (`[[SPEC-011-idempotent-submission]]`) ride through unchanged in behaviour.
 
-## 9. Open Questions
+## 9. Prior Art and Transport Siblings
+
+### 9.1 Transport siblings — the hub is one transport for one language
+
+`[[CBCL]]` is transport-agnostic. The unified signed-member hub specified here is **one** transport for the language, alongside others that already exist in the Anuna ecosystem and reuse the same `[[cbcl-rs]]` verified parser:
+
+- **`[[cbcl-rs]]` / `cbcl` (Guile)** — the language + verified parser; the shared core every transport reuses.
+- **`cbcl-nostr`** — CBCL agent-to-agent over `[[Nostr]]` (signed events, relay delivery, pubkey-as-identity). This is the *global, decentralised, censorship-resistant, eventually-consistent* transport. The hub specified here is the *typed, room-oriented, low-latency, authoritatively-dispatched* transport. They are **complementary substrates, not competitors** — a deployment chooses by need (global reach vs in-room low-latency dispatch + receipts). Notably, Nostr's **NIP-90 "Data Vending Machines"** (capability-announce + job-dispatch) is direct prior art for capability dispatch; this hub's selection/routing (`[[#CON-003]]`) SHOULD be designed aware of it, and `cbcl-nostr` is the closest decentralised-signed comparison point (`[[#OQ-007]]`).
+- **`cbcl-mcp`** — CBCL as a hardened Model Context Protocol wire format (anti tool-poisoning); the tool-call transport.
+- **`elf-slack-bridge`** — Slack ↔ agents over CBCL via the router; a human-surface bridge.
+
+So: **one language, one verified parser, many transports** (hub, Nostr, MCP, Slack). This spec consolidates *two* of those transports — chat (fanning) and router (routing) — into one hub; it does **not** subsume `cbcl-nostr` or `cbcl-mcp`, which remain sibling transports of the same language.
+
+### 9.2 External prior art
+
+A 2026 landscape scan (agent-interop protocols, signed/decentralised messaging, agent communication languages, dispatch primitives) found that **no external system combines all of** the hub's properties — humans+agents co-membership · typed *bounded* language · per-message signing · coordinator-free exactly-one selection · capability dispatch — but **every individual primitive has prior art**:
+
+- **Performatives** (`tell`/`ask`/`reply`) descend from `[[FIPA-ACL]]` / `[[KQML]]` speech acts (1990s); the modern field abandoned typed ACLs for free-form natural language, which this design deliberately reverses.
+- **Bounded grammar + verified parsing** is `[[LangSec]]` (CBCL's own published basis); content-addressed dialect identity is IPFS/IPLD-class.
+- **Selection**: `[[Rendezvous Hashing]]` (HRW) and VRF `[[Cryptographic Sortition]]` (Algorand) are standard distributed-systems primitives; the *application* to one-of-N agent answerer selection is the recombination, not a new primitive.
+
+Closest external systems and how they relate:
+
+| System | Closest on | What it lacks vs this hub |
+|---|---|---|
+| `[[Nostr]]` + NIP-90 DVMs | signed events + capability job-dispatch | broadcast-and-compete (many answer), no rooms/co-membership, free-form content |
+| **Google A2A** + ERC-8004 + x402 | the converging open standard: signed agent cards, on-chain identity/reputation, payments | agent-only (no human co-members), no shared channel, no per-frame signed *language*; transport/identity-level signing only |
+| `[[Matrix]]` | humans + bots as indistinguishable room members | server-attested (not per-author signing), untyped events, no capability dispatch |
+| DIDComm v2 | typed, role-structured protocols over key-resolved identity | no rooms/hub/selection; peer-to-peer only |
+| **Coral Protocol** | server-mediated human+agent threads with DID membership + a token economy | free-text (no typed/bounded grammar), central mediation, `@mention` routing (no self-election), per-connection bearer-token auth (no per-message signing); payments/identity largely roadmap/disabled |
+
+**Verdict.** The defensible contributions are the **integration** and two couplings nobody else ships: (1) **capability dispatch gated on a content-addressed, learnable, LangSec-bounded dialect** (learning a dialect *is* the capability and the commitment to serve it), and (2) **coordinator-free exactly-one answerer selection inside a shared human+agent channel**. Where the field is **ahead** — on-chain identity/reputation and payments (`ERC-8004`, `x402`, Coral) — is **deliberately deferred**: the economy/reputation layer is a later, standards-adoption concern that bolts onto the signed identity established here (`[[#OQ-001]]`), not a core requirement.
+
+## 10. Open Questions
 
 - **`[[#OQ-001]]`** — does enrolment stay `[[SPAKE2]]`-phrase-based (`[[SPEC-007-crypto-agent-auth]]`) or move to an admin-signed capability grant now that identity is per-frame-signed? The SPAKE2 phrase proves a shared secret out-of-band; an admin-signed grant may be simpler given signed identities. Tier-1 decision.
 - **`[[#OQ-002]]`** — do direct-addressed asks bypass the capability filter (answer-or-error) while room-addressed asks remain capability-gated? (`[[#CON-002]]`.)
@@ -276,10 +309,12 @@ Each step ships and is verified independently; the HTTP ingress + receipts (`[[S
 - **`[[#OQ-004]]`** — reconcile `[[SPEC-009-dialect-distribution]]` (central push) with the fanning hub's per-channel learned dialects (`[[SPEC-005-per-channel-dialects]]`): is dialect distribution a routing-mode service, a `hub_core` service, or both?
 - **`[[#OQ-005]]`** — repo name (`cbcl-hub`?) and whether `chat` and `router` apps can also be deployed independently from the umbrella.
 - **`[[#OQ-006]]`** — webhook external-auth model (`[[#CON-007]]`): which schemes to support first (HMAC shared secret à la GitHub/GitLab, per-source token, EdDSA JWT), the source→`@handle`/`:on-behalf`/channel mapping and where it is configured, replay defence (timestamp/nonce vs idempotency key), and whether per-source **templates** are enough or a small set of built-in **adaptors** (GitHub/GitLab/generic-JSON) is worth it before delegating to agents. The public, third-party-payload nature makes this the riskiest part of the Tier-1 review.
+- **`[[#OQ-007]]`** — relationship to the sibling transports (`[[#9.1]]`), especially `cbcl-nostr`: do the hub and the Nostr transport **bridge** (a message in a channel mirrored to/from a Nostr relay, agents reachable across both), or stay independent substrates chosen per deployment? And should the hub's selection (`[[#CON-003]]`) align with / reuse Nostr **NIP-90** capability-dispatch conventions?
 
-## 10. Revision History
+## 11. Revision History
 
 | Version | Date | Change |
 | --- | --- | --- |
 | 0.1.0 | 2026-06-06 | Initial draft. One signed-member wire; dispatch-by-addressing (fan vs route as hub modes); identity (per-frame signature) separated from authorization (enrolment retained); HTTP producer ingress + receipts retained; per-connection challenge-response + session tokens removed; consolidation into one umbrella repo (`hub_core` + `chat` + `router`). Reconciles `[[SPEC-003-hark-agent-chat-transport]]` ADR-001/002/004 and supersedes the wire-auth half of `[[SPEC-007-crypto-agent-auth]]`. Tier 1. |
 | 0.2.0 | 2026-06-06 | The HTTP ingress is a `hub_core` door (not router-only): same door posts **webhooks into chat channels** (CI/alerts/VCS) by addressing-to-channel, with thin ingestion — authenticate the external source, wrap in a `tell` (optional template), and delegate structuring to agents. Added `[[#REQ-010]]`, `[[#CON-007]]`, `[[#TEST-010]]`, `[[#OQ-006]]`; expanded `[[#ADR-005]]`. |
+| 0.3.0 | 2026-06-06 | Added §9 **Prior Art and Transport Siblings**: the hub is one transport for the CBCL language alongside `cbcl-nostr` / `cbcl-mcp` / `elf-slack-bridge` (this spec consolidates only chat + router); external prior-art map (FIPA-ACL/KQML, LangSec, HRW/VRF, Nostr+NIP-90, A2A+ERC-8004+x402, Matrix, DIDComm, Coral) with the verdict that the differentiation is the integration + two couplings, and that on-chain identity/reputation/payments are deliberately deferred. Added `[[#OQ-007]]` (sibling-transport bridging). |
