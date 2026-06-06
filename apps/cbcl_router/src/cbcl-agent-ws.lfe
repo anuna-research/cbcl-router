@@ -173,10 +173,15 @@
 (defun handle-hello-frame (wire state)
   (case (verify-hello (maps:get 'conn-ctx state) wire)
     ((tuple 'ok hf nctx)
-     (let ((agent-id (maps:get 'agent-id hf))
-           (dialects (maps:get 'dialects hf)))
+     (let* ((agent-id   (maps:get 'agent-id hf))
+            (pubkey     (maps:get 'pubkey hf))
+            ;; REQ-002/REQ-005/CON-004: a verified signature proves identity but
+            ;; not authorization. Only dialects this enrolled identity is granted
+            ;; are registered; unauthorized advertisements are dropped (the
+            ;; connection is kept). TOFU admission grants no capability.
+            (dialects   (authorized-dialects agent-id pubkey (maps:get 'dialects hf))))
        ;; principal := agent-id: identity is now the verified key/handle, not a
-       ;; separate bearer credential (REQ-002/REQ-009).
+       ;; separate bearer credential (REQ-009).
        (cbcl-agent-registry:register agent-id (self) agent-id dialects)
        (tuple 'ok (maps:merge state
                     (map 'conn-ctx  nctx
@@ -186,6 +191,12 @@
                          'principal agent-id)))))
     ((tuple 'error reason)
      (reject reason state))))
+
+;; Keep only the advertised dialects this identity is authorized for (REQ-002).
+(defun authorized-dialects (agent-id pubkey advertised)
+  (lists:filter
+    (lambda (d) (=:= 'ok (cbcl-authz:authorize agent-id pubkey d)))
+    advertised))
 
 (defun handle-authed-frame (wire state)
   (case (verify-frame (maps:get 'conn-ctx state) wire)

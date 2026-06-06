@@ -22,6 +22,19 @@
 (defun ws-keypair ()
   (cbcl-crypto-ed25519:keygen (binary:copy (binary 99) 32)))
 
+(defun ws-pubkey ()
+  (let ((`#(,pk ,_sk) (ws-keypair))) pk))
+
+;; Enrol an agent in the authorization registry (REQ-002) with the ws keypair's
+;; public key and the given capability dialects. Starts the registry on demand.
+(defun ws-enroll (agent-id caps)
+  (ensure-started 'cbcl-auth-shell-registry)
+  (cbcl-auth-shell-registry:register
+    agent-id (ws-pubkey)
+    ;; rotation => true so re-enrolment is idempotent across test runs (Mnesia
+    ;; may persist between runs).
+    (map 'capabilities caps 'status 'active 'enrolled_by #"test" 'rotation 'true)))
+
 ;; Perform a signed hello against a fresh handler state. Returns
 ;; #(ClientCtx HandlerState) with HandlerState authed and the agent registered.
 ;; ClientCtx = #{sk, hub, nonce, seq} for signing subsequent frames.
@@ -475,10 +488,32 @@
   (start-stack)
   ;; The signed hello carries `:dialects (sym-d)` as a bare symbol; the hello
   ;; field extractor must unwrap it to a routable binary so select-agent matches.
+  ;; The agent must be enrolled for sym-d (REQ-002) to be granted the capability.
+  (ws-enroll #"sym-agent" (list #"sym-d"))
   (ws-connect #"sym-agent" #"(sym-d)")
   (case (cbcl-agent-registry:select-agent #"sym-d")
     ((tuple 'ok aid _pid) (is-equal #"sym-agent" aid))
     (other                (error (tuple 'select-failed other)))))
+
+;; --------------------------------------------------------------------
+;; TEST-002: identity ≠ authorization — a signature-valid but UNauthorized
+;; agent connects (identity verified) yet is refused the capability it
+;; advertises and receives no routed asks for it (SPEC-012 REQ-002).
+;; --------------------------------------------------------------------
+
+(deftest unauthorized-identity-verified-but-refused-capability
+  (start-stack)
+  (ensure-started 'cbcl-auth-shell-registry)
+  ;; "intruder" presents a valid signed hello but is NOT enrolled for secret-d.
+  (let ((`#(,_cctx ,state) (ws-connect #"intruder" #"(secret-d)")))
+    ;; identity is established — the signature verified, the connection authed
+    (is-equal 'true (mref state 'authed))
+    ;; but no capability is granted: the unauthorized dialect was dropped
+    (is-equal '() (mref state 'dialects))
+    ;; and the hub will not route secret-d asks to it
+    (case (cbcl-agent-registry:select-agent #"secret-d")
+      ((tuple 'ok aid _pid) (error (tuple 'unauthorized-got-capability aid)))
+      (_                     'ok))))
 
 ;; --------------------------------------------------------------------
 ;; regression: principal map (real ingress) should not crash render
