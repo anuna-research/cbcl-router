@@ -65,6 +65,20 @@
     (is-equal 'false (mref st1 'authed))
     (case frames ((cons (tuple 'binary _) _) 'ok) (_ (error 'expected-error-frame)))))
 
+;;; TEST-009 / REQ-009: the agent wire carries no challenge-response, session
+;;; token, or bearer connection auth. Guard on the compiled handler source.
+(deftest test-009-agent-wire-free-of-legacy-auth
+  (let ((src (agent-ws-source)))
+    (is-equal 'nomatch (binary:match src #"cbcl-auth:authenticate"))
+    (is-equal 'nomatch (binary:match src #"cbcl-auth-shell-challenge-store:"))
+    (is-equal 'nomatch (binary:match src #"cbcl-auth-shell-session-token:"))))
+
+(defun agent-ws-source ()
+  (let ((path (proplists:get_value 'source (cbcl-agent-ws:module_info 'compile))))
+    (case (file:read_file path)
+      ((tuple 'ok bin) bin)
+      (other (error (tuple 'cannot-read-source path other))))))
+
 ;;; the server-issued conn_nonce is 128-bit and unique per call (REQ-001 (d))
 (deftest test-gen-conn-nonce-128bit-unique
   (let ((n1 (cbcl-agent-ws:gen-conn-nonce))
