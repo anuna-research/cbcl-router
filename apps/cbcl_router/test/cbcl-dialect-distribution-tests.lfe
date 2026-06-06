@@ -581,8 +581,10 @@
     (receive ((tuple 'dispatch-ask r _b) (when (=:= r receipt)) 'ok)
              (after 500 (error 'no-dispatch)))
     (timer:sleep 30)
-    ;; heartbeat refreshes the lease ts
-    (is-equal 'ok (cbcl-dispatcher:heartbeat receipt))
+    ;; a heartbeat from a DIFFERENT agent must NOT refresh this lease
+    (is-equal 'wrong-agent (cbcl-dispatcher:heartbeat receipt #"intruder" (self)))
+    ;; the real holder's heartbeat refreshes the lease ts
+    (is-equal 'ok (cbcl-dispatcher:heartbeat receipt #"hb" (self)))
     ;; sweep with ttl=20ms: idle-since-heartbeat (~0) < ttl → NOT redispatched
     (gen_server:call 'cbcl-dispatcher (tuple 'sweep-leases 20))
     (receive ((tuple 'dispatch-ask r2 _b2) (when (=:= r2 receipt))

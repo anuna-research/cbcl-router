@@ -69,6 +69,16 @@
               (cbcl-http-sig:verify (method) (target) digest (body)
                                     weak sigb64 (pkfn pk) 2000))))
 
+;;; a signature with no `expires` is refused (unbounded validity window)
+(deftest test-verify-rejects-missing-expires
+  (let* ((`#(,pk ,sk) (kp))
+         (digest (cbcl-http-sig:content-digest (body)))
+         (noexp  #"(\"@method\" \"@target-uri\" \"content-digest\");created=1000;keyid=\"a\";nonce=\"n1\"")
+         (sigb64 (sign-input sk digest noexp)))
+    (is-equal #(error malformed-sig-input)
+              (cbcl-http-sig:verify (method) (target) digest (body)
+                                    noexp sigb64 (pkfn pk) 2000))))
+
 ;;; authenticate-request parses labelled headers and returns the keyid principal
 (deftest test-authenticate-request-accepts-and-returns-keyid
   (let* ((`#(,pk ,sk) (kp))

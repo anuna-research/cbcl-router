@@ -31,7 +31,7 @@
     (ack-terminal 2)
     (ack-terminal 3)
     (redispatch 1)
-    (heartbeat 1))
+    (heartbeat 3))
   (export
     ;; gen_server callbacks
     (init 1)
@@ -124,8 +124,8 @@
    (tuple 'reply (do-sweep ttl (maps:get 'lease-max-fence state)) state))
   ;; REQ-007: an executing agent refreshes its lease so the sweep won't
   ;; redispatch it; bounded by the max lifetime.
-  (((tuple 'heartbeat receipt-id) _from state)
-   (tuple 'reply (do-heartbeat receipt-id (maps:get 'lease-max-life-ms state)) state))
+  (((tuple 'heartbeat receipt-id aid pid) _from state)
+   (tuple 'reply (do-heartbeat receipt-id aid pid (maps:get 'lease-max-life-ms state)) state))
   ((_request _from state)
    (tuple 'reply (tuple 'error 'unknown-request) state)))
 
@@ -437,21 +437,27 @@
 ;; will not redispatch a lease whose ts is fresh). Refused once the lease passes
 ;; its max lifetime, so heartbeats cannot hold a lease forever. -> 'ok | 'expired
 ;; | 'no-such-receipt.
-(defun heartbeat (receipt-id)
-  (gen_server:call 'cbcl-dispatcher (tuple 'heartbeat receipt-id)))
+(defun heartbeat (receipt-id agent-id pid)
+  (gen_server:call 'cbcl-dispatcher (tuple 'heartbeat receipt-id agent-id pid)))
 
-(defun do-heartbeat (receipt-id max-life-ms)
+(defun do-heartbeat (receipt-id sender-aid sender-pid max-life-ms)
   (case (ets:lookup 'cbcl-inflight receipt-id)
     (() 'no-such-receipt)
     ((cons row _)
-     (let ((age-ms (erlang:convert_time_unit
-                     (- (erlang:monotonic_time) (element 9 row))
-                     'native 'millisecond)))
-       (if (< age-ms max-life-ms)
-         (progn (ets:insert 'cbcl-inflight
-                  (setelement 5 row (erlang:monotonic_time)))
-                'ok)
-         'expired)))))
+     (cond
+       ;; only the agent actually holding the lease may refresh it — otherwise
+       ;; any authed agent that learns a receipt id could keep another agent's
+       ;; stalled lease alive and suppress its redispatch.
+       ((not (andalso (=:= (element 3 row) sender-aid)
+                      (=:= (element 4 row) sender-pid)))
+        'wrong-agent)
+       ((>= (erlang:convert_time_unit (- (erlang:monotonic_time) (element 9 row))
+                                      'native 'millisecond)
+            max-life-ms)
+        'expired)
+       ('true
+        (ets:insert 'cbcl-inflight (setelement 5 row (erlang:monotonic_time)))
+        'ok)))))
 
 (defun do-redispatch (receipt-id)
   (case (ets:lookup 'cbcl-inflight receipt-id)

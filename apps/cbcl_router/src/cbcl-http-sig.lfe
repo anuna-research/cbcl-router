@@ -60,11 +60,14 @@
     (cond
       ((not (digest-matches? digest-hdr body))     (tuple 'error 'digest-mismatch))
       ((not (covers-required? sig-input))          (tuple 'error 'missing-component))
-      ((orelse (=:= created 'undefined) (=:= keyid 'undefined))
+      ;; created, expires, and keyid are all REQUIRED — without expires the
+      ;; signature would have an unbounded validity window once its nonce is
+      ;; swept from the replay store (CON-005).
+      ((orelse (orelse (=:= created 'undefined) (=:= expires 'undefined))
+               (=:= keyid 'undefined))
        (tuple 'error 'malformed-sig-input))
-      ((> created now)                             (tuple 'error 'not-yet-valid))
-      ((andalso (=/= expires 'undefined) (< expires now))
-       (tuple 'error 'expired))
+      ((> created now)  (tuple 'error 'not-yet-valid))
+      ((< expires now)  (tuple 'error 'expired))
       ('true
        (case (funcall pubkey-fn keyid)
          ((tuple 'ok pk)

@@ -332,8 +332,12 @@
 ;; lease so the dispatcher's sweep won't redispatch an actively-working agent.
 (defun handle-heartbeat (message state)
   (case (maps:get #"thread" (maps:get 'params message (map)) 'undefined)
-    ((tuple 'string receipt) (cbcl-dispatcher:heartbeat receipt) (tuple 'ok state))
-    (_                       (tuple 'ok state))))
+    ((tuple 'string receipt)
+     ;; pass this connection's identity so the dispatcher only refreshes a lease
+     ;; this agent actually holds.
+     (cbcl-dispatcher:heartbeat receipt (maps:get 'agent-id state 'undefined) (self))
+     (tuple 'ok state))
+    (_ (tuple 'ok state))))
 
 (defun handle-tell (message bytes state)
   ;; Progress tell — persist and fan out to subscribers (stubbed).
