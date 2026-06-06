@@ -130,10 +130,19 @@
 ;; pure policy core with the real Ed25519 verify and the real CBCL recipient
 ;; extraction. -> {ok, #{seq, payload, sig, recipient}, NewCtx} | {error, Reason}
 (defun verify-frame (ctx wire)
-  (cbcl-frame-verify:verify-inbound
-    ctx wire
-    (lambda (pk env sig) (cbcl-crypto-ed25519:verify pk env sig))
-    (lambda (payload)    (cbcl-frame-recipient:extract payload))))
+  (let* ((t0  (erlang:monotonic_time 'microsecond))
+         (res (cbcl-frame-verify:verify-inbound
+                ctx wire
+                (lambda (pk env sig) (cbcl-crypto-ed25519:verify pk env sig))
+                (lambda (payload)    (cbcl-frame-recipient:extract payload))))
+         (us  (- (erlang:monotonic_time 'microsecond) t0)))
+    ;; OBS-001 / NFR-001: count verifies by outcome + observe duration
+    (cbcl-wire-obs:record_verify (verify-outcome res) us)
+    res))
+
+(defun verify-outcome
+  (((tuple 'ok _ _)) 'ok)
+  ((_)               'fail))
 
 ;; Verify the connecting agent's signed hello: extract the advertised Ed25519
 ;; key, bind it into the context, and verify the hello's own signature over the

@@ -55,6 +55,8 @@
        ;; Register Prometheus metrics before accepting traffic so the first
        ;; observation can't lose a counter to declare-after-inc races.
        (cbcl-auth-shell-observability:setup)
+       ;; SPEC-012 OBS-001: signed-member per-frame verify metrics.
+       (cbcl-wire-obs:setup)
        ;; SPEC-008 OBS-003: log the cbcl-erl NIF identity at boot. If
        ;; parser_backend=lfe and the NIF was never loaded by another caller,
        ;; cbcl_erl:versions/0 raises nif_not_loaded — caught and skipped.
